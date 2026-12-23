@@ -2,13 +2,20 @@ name: Build and test
 
 on: [push, pull_request]
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.13.1
     with:
-      otp-version: '28'
-      rebar3-version: '3.26.0'
+      otp-version: '29.2.1'
+      rebar3-version: '3.28.0'
       enable-eunit: false
       enable-ct: true
       enable-ex-doc: true
       enable-dialyzer: false
+      enable-elp-lint: true
+      enable-elp-eqwalize: true
+      elp-eqwalize-scope: 'all'

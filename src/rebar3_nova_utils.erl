@@ -13,7 +13,8 @@
     compile_routes/2,
     compile_app_routes/1,
     router_module/1,
-    to_binary/1
+    to_binary/1,
+    to_list/1
 ]).
 
 -spec get_app_name(rebar_state:t()) -> atom().
@@ -24,9 +25,9 @@ get_app_name(State) ->
 -spec get_app_dir(rebar_state:t()) -> file:filename().
 get_app_dir(State) ->
     [Hd | _] = rebar_state:project_apps(State),
-    rebar_app_info:dir(Hd).
+    to_list(filename:flatten(rebar_app_info:dir(Hd))).
 
--spec ensure_dir(file:filename_all()) -> ok.
+-spec ensure_dir(file:filename_all()) -> ok | {error, file:posix()}.
 ensure_dir(Path) ->
     filelib:ensure_dir(Path).
 
@@ -124,6 +125,12 @@ app_name(App) -> App.
 to_binary(Chars) ->
     case unicode:characters_to_binary(Chars) of
         Bin when is_binary(Bin) -> Bin
+    end.
+
+-spec to_list(unicode:chardata()) -> string().
+to_list(Chars) ->
+    case unicode:characters_to_list(Chars) of
+        List when is_list(List) -> List
     end.
 
 -doc "The router module Nova uses for `App`: its `router_module` env, or `App_router`.".

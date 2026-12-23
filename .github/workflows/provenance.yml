@@ -15,11 +15,11 @@ permissions: {}
 
 jobs:
   hex-provenance:
-    uses: Taure/erlang-ci/.github/workflows/hex-provenance.yml@v2.11.2
+    uses: Taure/erlang-ci/.github/workflows/hex-provenance.yml@v2.13.1
     permissions:
       contents: read
       id-token: write
       attestations: write
     with:
       tag: ${{ inputs.tag }}
-      otp-version: '28'
+      otp-version: '29.2.1'
