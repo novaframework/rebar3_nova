@@ -48,7 +48,7 @@ init(State) ->
 do(State) ->
     [Hd | _] = rebar_state:project_apps(State),
     AppName = erlang:binary_to_atom(rebar_app_info:name(Hd)),
-    AppDir = rebar_app_info:dir(Hd),
+    AppDir = rebar3_nova_utils:get_app_dir(State),
 
     {Args, _} = rebar_state:command_parsed_args(State),
     Output =
@@ -133,7 +133,7 @@ expand_methods(Method, Path, Module, Function, Extra) ->
 %% ===================================================================
 load_schemas(AppDir) ->
     SchemaDir = filename:join([AppDir, "priv", "schemas"]),
-    Files = filelib:wildcard("**/*.json", unicode:characters_to_list(SchemaDir)),
+    Files = filelib:wildcard("**/*.json", rebar3_nova_utils:to_list(SchemaDir)),
     case component_names(Files) of
         {ok, Named} ->
             maps:from_list([
@@ -164,9 +164,10 @@ component_names(Files) ->
             {error, {collision, Name, [File || {N, File} <- Named, N =:= Name]}}
     end.
 
+-spec component_name(file:filename()) -> binary().
 component_name(RelPath) ->
-    Segments = filename:split(filename:rootname(RelPath, ".json")),
-    Joined = unicode:characters_to_binary(lists:join(".", Segments)),
+    Segments = string:lexemes(filename:rootname(RelPath, ".json"), "/"),
+    Joined = rebar3_nova_utils:to_binary(lists:join(".", Segments)),
     re:replace(Joined, "[^A-Za-z0-9._-]", "_", [global, unicode, {return, binary}]).
 
 load_schema(SchemaDir, File) ->
