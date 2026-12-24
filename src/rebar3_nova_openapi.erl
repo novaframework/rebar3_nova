@@ -8,6 +8,7 @@
     build_spec/4,
     build_spec/5,
     typed_schemas/2,
+    has_typed_routes/1,
     merge_schemas/2,
     component_schema/1,
     component_names/1,
@@ -156,6 +157,17 @@ derive([{Module, Type} | Rest], Version, Acc) when is_atom(Module) ->
     end;
 derive([Other | _], _Version, _Acc) ->
     {error, {unusable, undefined, Other, not_module_and_type}}.
+
+-doc "Whether a controller route in the table has a `json_type`.".
+-spec has_typed_routes(nova_routing_trie:trie()) -> boolean().
+has_typed_routes(Dispatch) ->
+    lists:any(
+        fun
+            ({_Path, _M, _Mod, _F, #{json_type := _}}) -> true;
+            (_) -> false
+        end,
+        collect_routes(Dispatch)
+    ).
 
 -doc "File and typed component schemas together; a name in both is an error.".
 -spec merge_schemas(#{binary() => term()}, #{binary() => term()}) ->

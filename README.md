@@ -217,6 +217,8 @@ spectra writes JSON Schema 2020-12, the dialect of OpenAPI 3.1. With `--openapi 
 
 Other keywords are kept. The JSON schema files are used as before; only their `$schema` and `$id` are dropped.
 
+spectra writes `"additionalProperties": false` for a map type with only fixed keys, but its decoder ignores unknown keys, so the spec is stricter than the server (andreashasse/spectra#212).
+
 #### Comparing a schema file with a type
 
 When you move a route from `json_schema` to `json_type`, `--compare` shows what the type would change:
@@ -400,7 +402,7 @@ $ rebar3 nova doctor --strict
 
 ### `nova release` — Build a release
 
-Runs `rebar3 as <profile> release`. If `priv/schemas/` exists, regenerates the OpenAPI spec (with the `openapi` defaults) before building.
+Runs `rebar3 as <profile> release`. If `priv/schemas/` exists or a route has a `json_type`, regenerates the OpenAPI spec (with the `openapi` defaults) before building.
 
 ```
 $ rebar3 nova release

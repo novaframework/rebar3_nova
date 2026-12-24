@@ -25,7 +25,8 @@
     typed_request_body_ref/1,
     openapi_version_field/1,
     diff_lists_changes/1,
-    diff_of_equal_schemas_is_empty/1
+    diff_of_equal_schemas_is_empty/1,
+    release_regenerates_for_typed_routes/1
 ]).
 
 -define(API, rebar3_nova_typed_api).
@@ -52,7 +53,8 @@ all() ->
         typed_request_body_ref,
         openapi_version_field,
         diff_lists_changes,
-        diff_of_equal_schemas_is_empty
+        diff_of_equal_schemas_is_empty,
+        release_regenerates_for_typed_routes
     ].
 
 every_spectra_construct_becomes_30(_Config) ->
@@ -365,6 +367,40 @@ diff_of_equal_schemas_is_empty(_Config) ->
     A = #{~"required" => [~"a", ~"b"], ~"enum" => [1, 2]},
     B = #{~"required" => [~"b", ~"a"], ~"enum" => [2, 1]},
     ?assertEqual([], rebar3_nova_schema:diff(A, B)).
+
+release_regenerates_for_typed_routes(Config) ->
+    _ = application:load(nova),
+    _ = application:load(rebar3_nova),
+    application:set_env(rebar3_nova, router_module, rebar3_nova_test_router),
+    try
+        Bare = filename:join(?config(priv_dir, Config), "bare_app"),
+        WithSchemas = filename:join(?config(priv_dir, Config), "schemas_app"),
+        ok = filelib:ensure_path(filename:join([WithSchemas, "priv", "schemas"])),
+        Typed = dispatch(#{json_type => {?API, user}}),
+        Plain = dispatch(#{}),
+        ?assert(rebar3_nova_openapi:has_typed_routes(Typed)),
+        ?assertNot(rebar3_nova_openapi:has_typed_routes(Plain)),
+        ?assert(rebar3_nova_release:needs_spec(Bare, Typed)),
+        ?assertNot(rebar3_nova_release:needs_spec(Bare, Plain)),
+        ?assertNot(rebar3_nova_release:needs_spec(Bare, none)),
+        ?assert(rebar3_nova_release:needs_spec(WithSchemas, Plain)),
+        ?assert(rebar3_nova_release:needs_spec(WithSchemas, none))
+    after
+        application:unset_env(rebar3_nova, router_module)
+    end.
+
+dispatch(Extra) ->
+    rebar3_nova_test_router:set_routes([
+        #{
+            prefix => "",
+            security => false,
+            routes => [
+                {"/users", fun test_controller:index/1, #{methods => [post], extra_state => Extra}},
+                {"/assets/[...]", "templates"}
+            ]
+        }
+    ]),
+    rebar3_nova_utils:compile_app_routes([rebar3_nova]).
 
 to_30(Schema) ->
     rebar3_nova_schema:to_30(Schema).
