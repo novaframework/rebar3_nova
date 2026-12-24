@@ -12,7 +12,7 @@
 ]).
 
 -export([
-    auto/0,
+    auto/1,
     flush/0,
     watch_dirs/1,
     fs_backend/1,
@@ -73,12 +73,15 @@ format_error(Reason) ->
 do(State) ->
     spawn(fun() ->
         listen_on_project_apps(State),
-        ?MODULE:auto()
+        ?MODULE:auto(State)
     end),
     State1 = remove_from_plugin_paths(State),
     rebar_prv_shell:do(State1).
 
-auto() ->
+%% State goes along so a recompiled file gets the project's own erl_opts
+%% and include paths (`-include("x.hrl")` from the app's include/ and
+%% src/), as rebar3 compiled it the first time.
+auto(State) ->
     receive
         {_Pid, {fs, file_event}, {ChangedFile, _Events}} ->
             Ext = filename:extension(rebar3_nova_utils:to_binary(ChangedFile)),
@@ -88,10 +91,10 @@ auto() ->
                 true ->
                     timer:sleep(200),
                     flush(),
-                    compile_file(Ext, ChangedFile)
+                    compile_file(Ext, ChangedFile, State)
             end
     end,
-    ?MODULE:auto().
+    ?MODULE:auto(State).
 
 flush() ->
     receive
@@ -173,6 +176,29 @@ watch({N, Dir}) ->
             rebar_api:warn("Not watching ~ts for changes: ~p", [Dir, Reason])
     end.
 
+%% The include paths of the app the file belongs to (a project app or a
+%% checkout), as rebar3 gives them when it compiles.
+include_opts(Filename, State) ->
+    Abs = filename:split(filename:absname(Filename)),
+    Apps =
+        rebar_state:project_apps(State) ++
+            [
+                App
+             || App <- rebar_state:all_deps(State),
+                rebar_app_info:is_checkout(App)
+            ],
+    Dirs = [rebar_app_info:dir(App) || App <- Apps],
+    case [Dir || Dir <- Dirs, lists:prefix(filename:split(Dir), Abs)] of
+        [AppDir | _] ->
+            [
+                {i, filename:join(AppDir, "include")},
+                {i, filename:join(AppDir, "src")},
+                {i, AppDir}
+            ];
+        [] ->
+            []
+    end.
+
 remove_from_plugin_paths(State) ->
     PluginPaths = rebar_state:code_paths(State, all_plugin_deps),
     PluginsMinusAuto = [
@@ -184,8 +210,8 @@ remove_from_plugin_paths(State) ->
     ],
     rebar_state:code_paths(State, all_plugin_deps, PluginsMinusAuto).
 
-compile_file(<<".erl">>, Filename) ->
-    ErlOpts = [],
+compile_file(<<".erl">>, Filename, State) ->
+    ErlOpts = rebar_opts:erl_opts(rebar_state:opts(State)) ++ include_opts(Filename, State),
     case compile:file(Filename, [binary, return_errors, return_warnings | ErlOpts]) of
         {ok, ModuleName, Binary} ->
             rebar_api:info("Compiled ~p", [ModuleName]),
@@ -199,7 +225,7 @@ compile_file(<<".erl">>, Filename) ->
             ]),
             ok
     end;
-compile_file(<<".dtl">>, Filename) ->
+compile_file(<<".dtl">>, Filename, State) ->
     case erlang:module_loaded(erlydtl) of
         true ->
             %% Continue with the compilation
@@ -222,7 +248,7 @@ compile_file(<<".dtl">>, Filename) ->
             end;
         _ ->
             {module, _} = code:load_file(erlydtl),
-            compile_file(<<".dtl">>, Filename)
+            compile_file(<<".dtl">>, Filename, State)
     end.
 
 load(ModuleName, Filename, Binary) ->
