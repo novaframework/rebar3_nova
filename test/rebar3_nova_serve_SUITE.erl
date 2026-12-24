@@ -14,7 +14,9 @@
     prefixed_app_keeps_its_prefix/1,
     other_modules_leave_routes_alone/1,
     nova_apps_options_survive_a_reload/1,
-    nested_nova_apps_options_survive_a_reload/1
+    nested_nova_apps_options_survive_a_reload/1,
+    recompile_finds_the_app_include_dir/1,
+    recompile_uses_project_erl_opts/1
 ]).
 
 -define(APP, rebar3_nova).
@@ -32,7 +34,9 @@ all() ->
         prefixed_app_keeps_its_prefix,
         other_modules_leave_routes_alone,
         nova_apps_options_survive_a_reload,
-        nested_nova_apps_options_survive_a_reload
+        nested_nova_apps_options_survive_a_reload,
+        recompile_finds_the_app_include_dir,
+        recompile_uses_project_erl_opts
     ].
 
 init_per_testcase(_Case, Config) ->
@@ -140,3 +144,40 @@ assert_reload_keeps(Options) ->
 %% phase behind the security callback.
 callbacks(Plugins) ->
     [Callback || {_Phase, Callbacks} <- Plugins, is_list(Callbacks), Callback <- Callbacks].
+
+recompile_finds_the_app_include_dir(Config) ->
+    AppDir = app_dir(Config, "inc_app"),
+    ok = file:write_file(
+        filename:join([AppDir, "include", "serve_inc.hrl"]), ~"-define(ANSWER, 42).\n"
+    ),
+    File = write_module(AppDir, serve_inc_mod, [
+        ~"-include(\"serve_inc.hrl\").\n",
+        ~"-export([answer/0]).\n",
+        ~"answer() -> ?ANSWER.\n"
+    ]),
+    rebar3_nova_serve:compile_file(~".erl", File, project_state(AppDir, [])),
+    ?assertEqual(42, serve_inc_mod:answer()).
+
+recompile_uses_project_erl_opts(Config) ->
+    AppDir = app_dir(Config, "opts_app"),
+    File = write_module(AppDir, serve_opts_mod, [
+        ~"-export([flag/0]).\n",
+        ~"-ifdef(SERVE_FLAG).\nflag() -> on.\n-else.\nflag() -> off.\n-endif.\n"
+    ]),
+    rebar3_nova_serve:compile_file(~".erl", File, project_state(AppDir, [{d, 'SERVE_FLAG'}])),
+    ?assertEqual(on, serve_opts_mod:flag()).
+
+app_dir(Config, Name) ->
+    AppDir = filename:join(?config(priv_dir, Config), Name),
+    ok = filelib:ensure_path(filename:join(AppDir, "include")),
+    ok = filelib:ensure_path(filename:join(AppDir, "src")),
+    AppDir.
+
+write_module(AppDir, Mod, Body) ->
+    File = filename:join([AppDir, "src", atom_to_list(Mod) ++ ".erl"]),
+    ok = file:write_file(File, [~"-module(", atom_to_binary(Mod), ~").\n" | Body]),
+    File.
+
+project_state(AppDir, ErlOpts) ->
+    {ok, App} = rebar_app_info:new(serve_app, "0.1.0", AppDir),
+    rebar_state:project_apps(rebar_state:new([{erl_opts, ErlOpts}]), [App]).
