@@ -57,6 +57,8 @@ rebar3 nova new my_app --kura --arizona --docker
 | `rebar3 nova doctor` | Checks toolchain, configuration, routes, dependencies and build |
 | `rebar3 nova release` | Builds a release, regenerating the OpenAPI spec first |
 
+`rebar3 new nova_websocket chat` writes a WebSocket controller, `src/controllers/chat_ws_controller.erl`.
+
 [Commands](docs/commands.md) has the options and sample output of each.
 
 The commands that read routes (`routes`, `audit`, `openapi`, `doctor`, `gen_test`) compile them with the project's own Nova, which must be 0.18 or later.

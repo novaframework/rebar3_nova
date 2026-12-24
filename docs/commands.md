@@ -12,6 +12,8 @@ $ rebar3 nova serve
 
 File watching uses the [fs](https://hex.pm/packages/fs) library. On Linux and the BSDs it needs `inotifywait` from inotify-tools (`apt install inotify-tools`, `dnf install inotify-tools`, `pacman -S inotify-tools`). Without it, serve prints a warning and runs without reloading.
 
+Serve takes the `rebar3 shell` flags `--config`, `--name`, `--sname`, `--setcookie`, `--script` and `--apps`.
+
 The commands that read routes (`routes`, `audit`, `openapi`, `doctor`, `gen_test`) build the route table with the project's own Nova, which must be 0.18 or later.
 
 ## `nova routes`: List compiled routes
@@ -106,6 +108,21 @@ $ rebar3 nova gen_test --name users
 | `--name`, `-n` | yes |: | Resource name |
 
 The paths, prefixes included, come from the compiled routes; with no routes for the controller yet, the suite assumes the `gen_resource` routes under `/{name}`. The generated suite starts `inets` and the application in `init_per_suite`, reads the port from the `nova` `cowboy_configuration` it runs with, uses `1` for path bindings and sends `{"name": "test"}` as the body, so it passes against the generated controller. Adapt the expectations as you implement the actions.
+
+## `rebar3 new nova_websocket`: Generate a WebSocket controller
+
+A `rebar3 new` template rather than a `rebar3 nova` command. Run it from the application root:
+
+```
+$ rebar3 new nova_websocket chat
+===> Writing src/controllers/chat_ws_controller.erl
+```
+
+The module implements the `nova_websocket` behaviour with stub `init/1`, `websocket_init/1`, `websocket_handle/2`, `websocket_info/2` and `terminate/3` callbacks. Route it with `protocol => ws`:
+
+```erlang
+{"/chat", chat_ws_controller, #{protocol => ws}}
+```
 
 ## `nova openapi`: Generate OpenAPI 3.0.3 spec
 
