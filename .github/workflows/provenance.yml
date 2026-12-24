@@ -1,0 +1,25 @@
+name: Hex provenance
+
+# Attests a Hex release that is already published. This package is published
+# by hand, so run this with the release tag after each `rebar3 hex publish`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing vX.Y.Z tag to attest'
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  hex-provenance:
+    uses: Taure/erlang-ci/.github/workflows/hex-provenance.yml@v2.13.1
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ inputs.tag }}
+      otp-version: '29.2.1'

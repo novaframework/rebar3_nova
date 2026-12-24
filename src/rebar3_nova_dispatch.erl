@@ -45,7 +45,8 @@ routes(Dispatch) ->
     [
         {Path, Method, Payload}
      || {_Host, Path, Method, Payload} <- nova_routing_trie:routes(Dispatch),
-        is_binary(Path)
+        is_binary(Path),
+        Method =:= '_' orelse is_binary(Method)
     ].
 
 %%--------------------------------------------------------------------

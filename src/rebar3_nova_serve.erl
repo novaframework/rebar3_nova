@@ -84,7 +84,7 @@ do(State) ->
 auto(State) ->
     receive
         {_Pid, {fs, file_event}, {ChangedFile, _Events}} ->
-            Ext = filename:extension(unicode:characters_to_binary(ChangedFile)),
+            Ext = filename:extension(rebar3_nova_utils:to_binary(ChangedFile)),
             case lists:member(Ext, [~".erl", ~".dtl"]) of
                 false ->
                     pass;
@@ -201,14 +201,13 @@ include_opts(Filename, State) ->
 
 remove_from_plugin_paths(State) ->
     PluginPaths = rebar_state:code_paths(State, all_plugin_deps),
-    PluginsMinusAuto = lists:filter(
-        fun(Path) ->
-            Name = filename:basename(Path, "/ebin"),
-            not (list_to_atom(Name) =:= rebar_auto_plugin orelse
-                list_to_atom(Name) =:= fs)
-        end,
-        PluginPaths
-    ),
+    PluginsMinusAuto = [
+        Path
+     || Path <- PluginPaths,
+        not lists:member(rebar3_nova_utils:to_list(filename:basename(Path, "/ebin")), [
+            "rebar_auto_plugin", "fs"
+        ])
+    ],
     rebar_state:code_paths(State, all_plugin_deps, PluginsMinusAuto).
 
 compile_file(<<".erl">>, Filename, State) ->
