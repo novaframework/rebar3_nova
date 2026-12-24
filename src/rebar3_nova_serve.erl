@@ -14,6 +14,7 @@
 -export([
     auto/1,
     flush/0,
+    compile_file/3,
     watch_dirs/1,
     fs_backend/1,
     watcher_problem/2,
