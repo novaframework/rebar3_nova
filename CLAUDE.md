@@ -33,7 +33,8 @@ rebar3 nova release          # Build release (regenerates OpenAPI if schemas exi
 - `rebar3_nova_gen_resource.erl` — full resource scaffolding (controller + schema + routes)
 - `rebar3_nova_gen_test.erl` — CT test suite generation
 - `rebar3_nova_gen_auth.erl` - email/password auth scaffolding (9 files)
-- `rebar3_nova_openapi.erl` - OpenAPI 3.0.3 spec (outputs to priv/assets/ unless --output)
+- `rebar3_nova_openapi.erl` - OpenAPI 3.0.3 (or 3.1.0 with --openapi 3.1) spec (outputs to priv/assets/ unless --output); --compare diffs a schema file against a type
+- `rebar3_nova_schema.erl` - spectra-derived schemas for `json_type` routes, 2020-12 to OpenAPI 3.0 conversion, schema diff
 - `rebar3_nova_middleware.erl` — middleware/plugin chain display
 - `rebar3_nova_config.erl` — Nova config display
 - `rebar3_nova_audit.erl` — route security audit

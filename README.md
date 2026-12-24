@@ -168,9 +168,9 @@ $ rebar3 nova gen_test --name users
 
 The paths, prefixes included, come from the compiled routes; with no routes for the controller yet, the suite assumes the `gen_resource` routes under `/{name}`. The generated suite starts `inets` and the application in `init_per_suite`, reads the port from the `nova` `cowboy_configuration` it runs with, uses `1` for path bindings and sends `{"name": "test"}` as the body, so it passes against the generated controller. Adapt the expectations as you implement the actions.
 
-### `nova openapi` — Generate OpenAPI 3.0.3 spec
+### `nova openapi` — Generate OpenAPI 3.0.3 or 3.1.0 spec
 
-Generates an OpenAPI 3.0.3 JSON specification from compiled controller routes and any JSON schemas found in `priv/schemas/`. Static files, error pages and inline funs are left out.
+Generates an OpenAPI JSON specification, 3.0.3 by default, from compiled controller routes, the JSON schemas found in `priv/schemas/` and the Erlang types named by `json_type` routes. Static files, error pages and inline funs are left out.
 
 ```
 $ rebar3 nova openapi
@@ -178,6 +178,8 @@ $ rebar3 nova openapi
 
 $ rebar3 nova openapi --prefix /api --output docs/openapi.json
 $ rebar3 nova openapi --title "My API" --api-version 1.0.0
+$ rebar3 nova openapi --openapi 3.1
+$ rebar3 nova openapi --compare schemas/user.json user_api:new_user
 ```
 
 **Options:**
@@ -188,8 +190,46 @@ $ rebar3 nova openapi --title "My API" --api-version 1.0.0
 | `--title`, `-t` | no | app name | API title |
 | `--api-version`, `-v` | no | `0.1.0` | API version string |
 | `--prefix`, `-p` | no | (every route) | Only document paths under this prefix, e.g. `/api` |
+| `--openapi` | no | `3.0` | `3.0` writes OpenAPI 3.0.3, `3.1` writes 3.1.0 |
+| `--compare`, `-c` | no | | A schema file to compare with a type, followed by `module:type`. Prints the differences and writes no spec |
 
 Responses follow the method: `201` for POST, `204` for DELETE and `200` otherwise, plus `400` when the route has a request schema and `404` when the path has parameters. A route's `extra_state => #{json_schema => "schemas/x.json"}`, the key [nova_json_schemas](https://github.com/novaframework/nova_json_schemas) validates request bodies with, becomes the request body schema of POST, PUT and PATCH operations; it is not used to describe responses. Schemas are read from `priv/schemas` and its subdirectories and named by their relative path, so `priv/schemas/v1/user.json` is the component `v1.user`. `$schema` and `$id` are dropped from the component schemas, which OpenAPI 3.0 does not allow.
+
+#### Typed request bodies
+
+A route with `extra_state => #{json_type => {Module, Type}}`, the typed mode of nova_json_schemas, gets its request body schema from the Erlang type. The schema is derived with [spectra](https://hex.pm/packages/spectra) when the command runs, from the compiled project, and named `Module.Type` (`user_api.new_user`; `{type, page, 1}` gives `user_api.page_1`, `{record, user}` gives `user_api.user`). A route with both `json_schema` and `json_type`, a type spectra cannot read, two types with one component name, or a type whose name is also a schema file's component name stops the command with an error.
+
+spectra writes JSON Schema 2020-12, the dialect of OpenAPI 3.1. With `--openapi 3.1` the type schemas are used as spectra writes them. With the default 3.0 they are rewritten into the 3.0 dialect:
+
+| JSON Schema 2020-12 | OpenAPI 3.0 |
+| --- | --- |
+| `$schema`, `$id`, `$comment` | dropped |
+| `"type": [T, "null"]` | `"type": T, "nullable": true` |
+| `"type": [A, B]` | `anyOf` with one schema per type |
+| `"type": "null"` | `"nullable": true, "enum": [null]` |
+| `anyOf` with a `{"type": "null"}` branch | the other branches made nullable; a lone branch is unwrapped |
+| `enum` holding `null` | kept, with `"nullable": true` |
+| `"const": V` | `"enum": [V]` |
+| `"exclusiveMinimum": N` / `"exclusiveMaximum": N` | `"minimum": N, "exclusiveMinimum": true` / `"maximum": N, "exclusiveMaximum": true` |
+| `"examples": [V, ...]` | `"example": V` |
+| `prefixItems` | `items` (an `anyOf` of the positions), plus `maxItems` when `"items": false` |
+| `propertyNames` | dropped (3.0 cannot say it) |
+
+Other keywords are kept. The JSON schema files are used as before; only their `$schema` and `$id` are dropped.
+
+#### Comparing a schema file with a type
+
+When you move a route from `json_schema` to `json_type`, `--compare` shows what the type would change:
+
+```
+$ rebar3 nova openapi --compare schemas/user.json user_api:new_user
+===> Comparing priv/schemas/user.json with user_api:new_user (OpenAPI 3.0)
+  /properties/age/maximum: file 120, type 150
+  /properties/email: only in file: {"type":"string"}
+  /required: file ["age","name"], type ["age","name","role"]
+```
+
+The file is a path relative to `priv`, as in `json_schema`, or any path to a file. Both schemas are put in the dialect `--openapi` selects before they are compared, and `required` and `enum` are compared as sets. No spec is written.
 
 By default the spec goes to `priv/assets`, which the scaffold serves under `/assets`. It lists every route, so pass `--output` with a path outside `priv/assets` to keep it private. No Swagger UI page is written: earlier versions wrote a `swagger.html` that loaded Swagger UI from a CDN. Serve a self-hosted copy if you want one.
 
