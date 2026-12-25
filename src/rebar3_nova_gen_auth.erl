@@ -15,6 +15,7 @@ the route groups to add to the router. It takes no options.
     generate_auth/2,
     generate_test_suite/2,
     generate_controllers/3,
+    print_instructions/1,
     session_write/0,
     route_hints/1
 ]).
@@ -821,6 +822,12 @@ generate_test_suite(App, AppDir) ->
 %% Print instructions
 %%======================================================================
 
+-doc """
+Print the steps left after generating: the deps to add, the route groups
+for the router, keeping `src` compiled recursively so `src/schemas` and
+`src/migrations` are built, the migration to run, and the body decoder.
+""".
+-spec print_instructions(string()) -> ok.
 print_instructions(App) ->
     rebar_api:info("~n==> Authentication files generated successfully!~n", []),
     rebar_api:info("Next steps:~n", []),
@@ -831,11 +838,13 @@ print_instructions(App) ->
         fun(Line) -> rebar_api:info("   ~ts", [Line]) end,
         string:split(route_hints(App), "\n", all)
     ),
-    rebar_api:info("3. Add src/schemas and src/migrations to src_dirs in rebar.config:~n", []),
     rebar_api:info(
-        "   {src_dirs, [\"src\", \"src/controllers\", \"src/schemas\", \"src/migrations\"]}.~n~n",
+        "3. src/schemas and src/migrations are compiled as long as src is compiled~n"
+        "   recursively, as rebar3 does by default and rebar3 nova new projects set.~n"
+        "   If rebar.config turns that off, set:~n",
         []
     ),
+    rebar_api:info("   {src_dirs, [{\"src\", [{recursive, true}]}]}.~n~n", []),
     rebar_api:info("4. Run the migration:~n", []),
     rebar_api:info("   rebar3 kura migrate~n~n", []),
     rebar_api:info(
