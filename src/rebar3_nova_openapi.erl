@@ -88,7 +88,7 @@ do(State) ->
 
     Dispatch = rebar3_nova_utils:compile_routes(State, AppName),
     ok = rebar3_nova_dispatch:warn_unknown(Dispatch),
-    Routes = collect_routes(Dispatch, unicode:characters_to_binary(Prefix)),
+    Routes = collect_routes(Dispatch, rebar3_nova_utils:to_binary(Prefix)),
 
     Schemas = load_schemas(AppDir),
 
@@ -116,12 +116,20 @@ default_output(AppDir) ->
 %% ===================================================================
 %% Route collection
 %% ===================================================================
--doc false.
+-doc "As `collect_routes/2` with no prefix: every controller route.".
 -spec collect_routes(nova_routing_trie:trie()) -> [{binary(), binary(), module(), atom(), term()}].
 collect_routes(Dispatch) ->
     collect_routes(Dispatch, ~"").
 
--doc false.
+-doc """
+The controller routes of a compiled dispatch table whose path is `Prefix`
+or lies under it, as `{Path, Method, Module, Function, ExtraState}`, with
+the path in OpenAPI style and the method lowercase. A route for any method
+is expanded into GET, POST, PUT, DELETE and PATCH. An empty prefix keeps
+every route; a trailing `/` on the prefix is ignored.
+""".
+-spec collect_routes(nova_routing_trie:trie(), binary()) ->
+    [{binary(), binary(), module(), atom(), term()}].
 collect_routes(Dispatch, Prefix) ->
     [
         Route

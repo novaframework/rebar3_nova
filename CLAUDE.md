@@ -11,7 +11,7 @@ rebar3 compile
 ```bash
 rebar3 new nova myapp        # Create new Nova project
 rebar3 nova serve            # Dev server with file watching + hot reload
-rebar3 nova routes           # Display routing tree
+rebar3 nova routes           # List compiled routes
 rebar3 nova gen_controller   # Generate controller module
 rebar3 nova gen_resource     # Generate controller + schema + route snippets
 rebar3 nova gen_test         # Generate CT test suite
@@ -28,7 +28,7 @@ rebar3 nova release          # Build release (rebar3 as <profile> release)
 - `rebar3_nova.erl` — plugin registration, rebar3 version check
 - `rebar3_nova_prv.erl` — base provider (help)
 - `rebar3_nova_serve.erl` — dev server with inotify file watching, hot reload via `code:load_binary/3`
-- `rebar3_nova_routes.erl` — route tree display with Unicode box-drawing
+- `rebar3_nova_routes.erl` — compiled route listing, one line per route, sorted
 - `rebar3_nova_gen_controller.erl` — controller scaffolding
 - `rebar3_nova_gen_resource.erl` — full resource scaffolding (controller + schema + routes)
 - `rebar3_nova_gen_test.erl` — CT test suite generation

@@ -479,7 +479,8 @@ route_findings({error, {invalid_setting, Setting, Reason}}) ->
 Each URL route of a compiled dispatch table with the function that serves
 it, as `{Path, Method, Module, Function, Arity}`. A cowboy handler is
 reported as `Handler:init/2`; an anonymous fun, a static file or an error
-page as `Module`, `'$callback'` and `captured`; an unrecognised handler as
+page as `Module`, `'$callback'` and `captured`; a handler this plugin does
+not recognise, which the routes section reports as a warning, as
 `unknown`, `unknown` and `1`.
 """.
 -spec collect_route_handlers(nova_routing_trie:trie()) ->
@@ -497,8 +498,11 @@ extract_handler({Path, Method, Payload}) ->
         unknown -> {Path, Method, unknown, unknown, 1}
     end.
 
-check_handler({_Path, _Method, unknown, _, _}) ->
-    {ok, "handler resolved by cowboy directly"};
+check_handler({Path, Method, unknown, _, _}) ->
+    {warn,
+        io_lib:format("~s ~s has a handler this rebar3_nova does not recognise", [
+            fmt_method(Method), Path
+        ]), "The project's nova is probably newer than the plugin: upgrade rebar3_nova"};
 check_handler({Path, Method, Mod, '$callback', captured}) ->
     code:ensure_loaded(Mod),
     {ok, io_lib:format("~s ~s -> ~s (callback fun)", [fmt_method(Method), Path, Mod])};

@@ -81,8 +81,10 @@ init(State) ->
                 "to rebar.config {shell, [{apps, Apps}]} or "
                 "relx apps if not specified."}
         ]},
-        {short_desc, "Automatically run compile task on change of source file and reload modules."},
-        {desc, ""},
+        {short_desc, "Run the project in a shell, reloading code as files change"},
+        {desc,
+            "Starts the project in rebar3 shell and recompiles and reloads .erl and .dtl "
+            "files as they change"},
         {namespace, nova}
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
@@ -242,15 +244,16 @@ remove_from_plugin_paths(State) ->
 Recompile a changed file by extension. An `.erl` file is compiled with the
 project's `erl_opts` plus the include paths of the application it belongs
 to, loaded, and any running application whose router it is gets its routes
-reloaded; this returns those applications. A `.dtl` file is compiled with
-ErlyDTL into the module `<basename>_dtl`, which ErlyDTL loads. Compile
-errors are logged and give `ok`.
+reloaded; this returns those applications, and `ok` when the file does not
+compile. A `.dtl` file is compiled with ErlyDTL into the module
+`<basename>_dtl`, which ErlyDTL loads; this returns `ok`, or `error` when the
+template does not compile. Compile errors and warnings are logged.
 """.
--spec compile_file(binary(), file:filename(), rebar_state:t()) -> [atom()] | boolean() | ok.
+-spec compile_file(binary(), file:filename(), rebar_state:t()) -> [atom()] | ok | error.
 compile_file(<<".erl">>, Filename, State) ->
     ErlOpts = rebar_opts:erl_opts(rebar_state:opts(State)) ++ include_opts(Filename, State),
     case compile:file(Filename, [binary, return_errors, return_warnings | ErlOpts]) of
-        {ok, ModuleName, Binary} ->
+        {ok, ModuleName, Binary, []} ->
             rebar_api:info("Compiled ~p", [ModuleName]),
             load(ModuleName, Filename, Binary);
         {ok, ModuleName, Binary, Warnings} ->
@@ -265,23 +268,22 @@ compile_file(<<".erl">>, Filename, State) ->
 compile_file(<<".dtl">>, Filename, State) ->
     case erlang:module_loaded(erlydtl) of
         true ->
-            %% Continue with the compilation
             Basename = filename:basename(filename:rootname(Filename) ++ "_dtl"),
             Modname = erlang:list_to_atom(Basename),
-            ErlyDTLOpts = [binary],
+            ErlyDTLOpts = [binary, {out_dir, false}, return],
             case erlydtl:compile_file(Filename, Modname, ErlyDTLOpts) of
-                {ok, ModuleName} ->
+                {ok, ModuleName, _Binary, []} ->
                     rebar_api:info("Compiled ~p", [ModuleName]),
-                    code:purge(ModuleName);
-                {ok, ModuleName, Warnings} ->
+                    ok;
+                {ok, ModuleName, _Binary, Warnings} ->
                     rebar_api:warn("Compiled ~p with warnings: ~p", [ModuleName, Warnings]),
-                    code:purge(ModuleName);
+                    ok;
                 {error, Errors, Warnings} ->
                     rebar_api:error(
                         "Could not compile ~p. Exited with errors: ~p~nWarnings: ~p",
                         [Filename, Errors, Warnings]
                     ),
-                    ok
+                    error
             end;
         _ ->
             {module, _} = code:load_file(erlydtl),

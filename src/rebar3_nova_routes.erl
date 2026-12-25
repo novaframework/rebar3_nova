@@ -3,9 +3,7 @@
 `rebar3 nova routes`: compiles the project's routes with the project's own
 Nova and prints one line per route, sorted: the method, the path (or the
 status code of an error-page route), the handler and, for a route bound to
-a host, the host.
-
-It declares a `--list` option, which the command currently ignores.
+a host, the host. It takes no options.
 """.
 
 -export([init/1, do/1, format_error/1]).
@@ -35,10 +33,10 @@ init(State) ->
         % The list of dependencies
         {deps, ?DEPS},
         % How to use the plugin
-        {example, "rebar3 nova routes list"},
-        {opts, [{list, undefined, "list", string, "List all routes"}]},
-        {short_desc, "Nova route plugin"},
-        {desc, "Plugin to handle nova routes"}
+        {example, "rebar3 nova routes"},
+        {opts, []},
+        {short_desc, "List the compiled routes"},
+        {desc, "Lists the compiled routes with their method, path and handler"}
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 

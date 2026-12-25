@@ -18,7 +18,7 @@ The commands that read routes (`routes`, `audit`, `openapi`, `doctor`, `gen_test
 
 ## `nova routes`: List compiled routes
 
-Displays the compiled routing tree with methods, paths, and handler modules.
+Lists the compiled routes, one per line, sorted, with method, path and handler.
 
 ```
 $ rebar3 nova routes

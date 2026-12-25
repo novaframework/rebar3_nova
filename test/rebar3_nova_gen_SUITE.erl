@@ -24,7 +24,8 @@
     auth_controllers_store_the_token_on_an_older_nova/1,
     auth_logout_deletes_the_session/1,
     auth_session_write_follows_nova/1,
-    auth_route_hints_are_two_groups/1
+    auth_route_hints_are_two_groups/1,
+    auth_steps_keep_recursive_src/1
 ]).
 
 -define(ACTIONS, [list, show, create, update, delete]).
@@ -50,7 +51,8 @@ all() ->
         auth_controllers_store_the_token_on_an_older_nova,
         auth_logout_deletes_the_session,
         auth_session_write_follows_nova,
-        auth_route_hints_are_two_groups
+        auth_route_hints_are_two_groups,
+        auth_steps_keep_recursive_src
     ].
 
 init_per_suite(Config) ->
@@ -220,6 +222,16 @@ eval_hint(Expression) ->
     {ok, [Expr]} = erl_parse:parse_exprs(Tokens),
     {value, Value, _} = erl_eval:expr(Expr, []),
     Value.
+
+%% rebar3 nova new compiles src recursively; an explicit src_dirs list
+%% would turn that off and drop src/live and any other subdirectory.
+auth_steps_keep_recursive_src(_Config) ->
+    ok = ct:capture_start(),
+    ok = rebar3_nova_gen_auth:print_instructions("blog"),
+    ok = ct:capture_stop(),
+    Output = lists:flatten(ct:capture_get()),
+    ?assertEqual(nomatch, string:find(Output, "\"src/controllers\"")),
+    ?assertNotEqual(nomatch, string:find(Output, "{recursive, true}")).
 
 %% Nova no longer depends on thoas, so generated code that called it would
 %% not run. OTP's json is there on every Nova.

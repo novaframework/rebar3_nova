@@ -16,7 +16,10 @@
     nova_apps_options_survive_a_reload/1,
     nested_nova_apps_options_survive_a_reload/1,
     recompile_finds_the_app_include_dir/1,
-    recompile_uses_project_erl_opts/1
+    recompile_uses_project_erl_opts/1,
+    module_recompiles_without_warnings/1,
+    template_recompiles_without_warnings/1,
+    broken_template_is_reported/1
 ]).
 
 -define(APP, rebar3_nova).
@@ -36,7 +39,10 @@ all() ->
         nova_apps_options_survive_a_reload,
         nested_nova_apps_options_survive_a_reload,
         recompile_finds_the_app_include_dir,
-        recompile_uses_project_erl_opts
+        recompile_uses_project_erl_opts,
+        module_recompiles_without_warnings,
+        template_recompiles_without_warnings,
+        broken_template_is_reported
     ].
 
 init_per_testcase(_Case, Config) ->
@@ -166,6 +172,33 @@ recompile_uses_project_erl_opts(Config) ->
     ]),
     rebar3_nova_serve:compile_file(~".erl", File, project_state(AppDir, [{d, 'SERVE_FLAG'}])),
     ?assertEqual(on, serve_opts_mod:flag()).
+
+module_recompiles_without_warnings(Config) ->
+    AppDir = app_dir(Config, "clean_app"),
+    File = write_module(AppDir, serve_clean_mod, [~"-export([ok/0]).\n", ~"ok() -> ok.\n"]),
+    ok = ct:capture_start(),
+    _ = rebar3_nova_serve:compile_file(~".erl", File, project_state(AppDir, [])),
+    ok = ct:capture_stop(),
+    ?assertEqual(nomatch, string:find(lists:flatten(ct:capture_get()), "warnings")),
+    ?assertEqual(ok, serve_clean_mod:ok()).
+
+template_recompiles_without_warnings(Config) ->
+    AppDir = app_dir(Config, "dtl_app"),
+    File = filename:join([AppDir, "src", "serve_view.dtl"]),
+    ok = file:write_file(File, ~"Hello {{ name }}"),
+    ok = ct:capture_start(),
+    ok = rebar3_nova_serve:compile_file(~".dtl", File, project_state(AppDir, [])),
+    ok = ct:capture_stop(),
+    Output = lists:flatten(ct:capture_get()),
+    ?assertEqual(nomatch, string:find(Output, "warnings")),
+    {ok, Rendered} = serve_view_dtl:render([{name, "Nova"}]),
+    ?assertEqual(~"Hello Nova", iolist_to_binary(Rendered)).
+
+broken_template_is_reported(Config) ->
+    AppDir = app_dir(Config, "broken_dtl_app"),
+    File = filename:join([AppDir, "src", "serve_broken.dtl"]),
+    ok = file:write_file(File, ~"{% if %}"),
+    ?assertEqual(error, rebar3_nova_serve:compile_file(~".dtl", File, project_state(AppDir, []))).
 
 app_dir(Config, Name) ->
     AppDir = filename:join(?config(priv_dir, Config), Name),

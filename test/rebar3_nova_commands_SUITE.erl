@@ -19,7 +19,10 @@
     config_leaves_checked_settings_out_for_a_nova_without_them/1,
     config_never_shows_a_secret/1,
     config_points_out_a_removed_setting/1,
-    release_runs_as_the_profile/1
+    release_runs_as_the_profile/1,
+    routes_declares_no_options/1,
+    help_lists_every_command/1,
+    rebar_version_is_compared_as_numbers/1
 ]).
 
 -define(SETTINGS, rebar3_nova_test_settings).
@@ -41,7 +44,10 @@ all() ->
         config_leaves_checked_settings_out_for_a_nova_without_them,
         config_never_shows_a_secret,
         config_points_out_a_removed_setting,
-        release_runs_as_the_profile
+        release_runs_as_the_profile,
+        routes_declares_no_options,
+        help_lists_every_command,
+        rebar_version_is_compared_as_numbers
     ].
 
 middleware_formats_controller_routes(_Config) ->
@@ -169,6 +175,41 @@ config_points_out_a_removed_setting(_Config) ->
 
 release_runs_as_the_profile(_Config) ->
     ?assertEqual(["prod", "release"], rebar3_nova_release:as_args("prod")).
+
+routes_declares_no_options(_Config) ->
+    {ok, State} = rebar3_nova_routes:init(rebar_state:new()),
+    case providers:get_provider(routes, rebar_state:providers(State), nova) of
+        not_found -> ct:fail(routes_not_registered);
+        Provider -> ?assertEqual([], providers:opts(Provider))
+    end.
+
+help_lists_every_command(_Config) ->
+    {ok, State} = rebar3_nova:init(rebar_state:new()),
+    Names = [
+        atom_to_list(providers:impl(P))
+     || P <- providers:get_providers_by_namespace(nova, rebar_state:providers(State)),
+        providers:impl(P) =/= help
+    ],
+    ok = ct:capture_start(),
+    {ok, _} = rebar3_nova_prv:do(State),
+    ok = ct:capture_stop(),
+    Output = lists:flatten(ct:capture_get()),
+    Listed = [
+        Name
+     || "  " ++ Line <- string:split(Output, "\n", all), [Name | _] <- [string:lexemes(Line, " ")]
+    ],
+    ?assertEqual(lists:sort(Names), lists:sort(Listed)).
+
+rebar_version_is_compared_as_numbers(_Config) ->
+    ?assertEqual(supported, rebar3_nova:version_support("3.16.0")),
+    ?assertEqual(supported, rebar3_nova:version_support("3.28.0")),
+    ?assertEqual(supported, rebar3_nova:version_support("4.0.0")),
+    ?assertEqual(supported, rebar3_nova:version_support("3.24.0+build.5371.ref8b5d5f9")),
+    ?assertEqual(unsupported, rebar3_nova:version_support("3.15.2")),
+    ?assertEqual(unsupported, rebar3_nova:version_support("3.9.0")),
+    ?assertEqual(unsupported, rebar3_nova:version_support("2.20.0")),
+    ?assertEqual(unsupported, rebar3_nova:version_support("weird")),
+    ?assertEqual(git, rebar3_nova:version_support("git")).
 
 route(Route) ->
     lists:flatten(io_lib:format("~ts", [rebar3_nova_middleware:format_route(Route)])).

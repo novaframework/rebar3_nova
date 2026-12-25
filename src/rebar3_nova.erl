@@ -6,84 +6,74 @@ the plugin, which registers every `rebar3 nova` provider.
 See the README and the commands guide for what each command does.
 """.
 
--export([init/1]).
+-export([init/1, version_support/1]).
+
+-define(PROVIDERS, [
+    rebar3_nova_prv,
+    rebar3_nova_serve,
+    rebar3_nova_routes,
+    rebar3_nova_openapi,
+    rebar3_nova_gen_controller,
+    rebar3_nova_gen_resource,
+    rebar3_nova_gen_test,
+    rebar3_nova_gen_auth,
+    rebar3_nova_middleware,
+    rebar3_nova_config,
+    rebar3_nova_audit,
+    rebar3_nova_doctor,
+    rebar3_nova_release,
+    rebar3_nova_new
+]).
 
 -doc """
 Register the `nova` namespace providers (`help`, `serve`, `routes`,
 `openapi`, the generators, `middleware`, `config`, `audit`, `doctor`,
 `release`, `new`).
 
-Aborts unless rebar3's version parses as 3.16 or later, or as a git build
+Aborts unless `version_support/1` finds rebar3 supported or a git build
 (which only logs a notice).
 """.
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     {ok, Vsn} = application:get_key(rebar, vsn),
-    case parse_version(Vsn) of
-        [Major, Minor | _Patch] when
-            Major >= "3" andalso
-                Minor > "15"
-        ->
-            lists:foldl(
-                fun provider_init/2,
-                {ok, State},
-                [
-                    rebar3_nova_prv,
-                    rebar3_nova_serve,
-                    rebar3_nova_routes,
-                    rebar3_nova_openapi,
-                    rebar3_nova_gen_controller,
-                    rebar3_nova_gen_resource,
-                    rebar3_nova_gen_test,
-                    rebar3_nova_gen_auth,
-                    rebar3_nova_middleware,
-                    rebar3_nova_config,
-                    rebar3_nova_audit,
-                    rebar3_nova_doctor,
-                    rebar3_nova_release,
-                    rebar3_nova_new
-                ]
-            );
-        ["git"] ->
+    case version_support(Vsn) of
+        supported ->
+            init_providers(State);
+        git ->
             rebar_api:info(
                 "Compiling with rebar3 from git - make sure you know what you are doing"
             ),
-            lists:foldl(
-                fun provider_init/2,
-                {ok, State},
-                [
-                    rebar3_nova_prv,
-                    rebar3_nova_serve,
-                    rebar3_nova_routes,
-                    rebar3_nova_openapi,
-                    rebar3_nova_gen_controller,
-                    rebar3_nova_gen_resource,
-                    rebar3_nova_gen_test,
-                    rebar3_nova_gen_auth,
-                    rebar3_nova_middleware,
-                    rebar3_nova_config,
-                    rebar3_nova_audit,
-                    rebar3_nova_doctor,
-                    rebar3_nova_release,
-                    rebar3_nova_new
-                ]
-            );
-        SomethingElse ->
+            init_providers(State);
+        unsupported ->
             rebar_api:abort(
-                "Nova needs Rebar > 3.15 to function. Your version is: ~p. Please consider upgrading.",
-                [SomethingElse]
+                "Nova needs rebar3 3.16 or later. Your version is: ~ts. Please consider upgrading.",
+                [Vsn]
             )
     end.
 
-provider_init(Module, {ok, State}) ->
-    Module:init(State).
+-doc """
+Whether a rebar3 version string is one the plugin runs on: `supported` for
+3.16 or later, compared as numbers, `git` for a build from git, and
+`unsupported` for anything else.
+""".
+-spec version_support(string()) -> supported | git | unsupported.
+version_support("git") ->
+    git;
+version_support(Vsn) ->
+    case [string:to_integer(Part) || Part <- string:split(Vsn, ".", all)] of
+        [{Major, _}, {Minor, _} | _] when
+            is_integer(Major), is_integer(Minor), {Major, Minor} >= {3, 16}
+        ->
+            supported;
+        _ ->
+            unsupported
+    end.
 
-parse_version(Vsn) ->
-    parse_version(Vsn, "", []).
+init_providers(State) ->
+    init_providers(?PROVIDERS, State).
 
-parse_version([], Ack, List) ->
-    lists:reverse([lists:reverse(Ack) | List]);
-parse_version([$. | Tl], Ack, List) ->
-    parse_version(Tl, "", [lists:reverse(Ack) | List]);
-parse_version([Char | Tl], Ack, List) ->
-    parse_version(Tl, [Char | Ack], List).
+init_providers([], State) ->
+    {ok, State};
+init_providers([Module | Rest], State) ->
+    {ok, State1} = Module:init(State),
+    init_providers(Rest, State1).
