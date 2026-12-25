@@ -178,8 +178,10 @@ release_runs_as_the_profile(_Config) ->
 
 routes_declares_no_options(_Config) ->
     {ok, State} = rebar3_nova_routes:init(rebar_state:new()),
-    Provider = providers:get_provider(routes, rebar_state:providers(State), nova),
-    ?assertEqual([], providers:opts(Provider)).
+    case providers:get_provider(routes, rebar_state:providers(State), nova) of
+        not_found -> ct:fail(routes_not_registered);
+        Provider -> ?assertEqual([], providers:opts(Provider))
+    end.
 
 help_lists_every_command(_Config) ->
     {ok, State} = rebar3_nova:init(rebar_state:new()),
