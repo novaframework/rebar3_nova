@@ -1,4 +1,21 @@
 -module(rebar3_nova_audit).
+-moduledoc """
+`rebar3 nova audit`: compiles the routes of the project's application and
+of the `nova_apps` it declares, and reports security findings. A mutating
+route (POST, PUT, DELETE, PATCH) without security, and a route that accepts
+any method, are warnings; a GET route without security is info. Static
+files, error pages and cowboy or websocket handlers are not audited.
+
+Options:
+
+- `--env`, `-e`: the Nova environment the routes are compiled for, as the
+  router's `routes/1` sees it. `dev` by default.
+- `--config`, `-c`: the sys.config or `.config.src` to read `nova_apps` and
+  `router_module` settings from. Defaults to the config `rebar3 shell`
+  uses; a missing default file is a warning, a missing `--config` file
+  aborts.
+- `--strict`, `-s`: fail when there are warnings.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -10,6 +27,7 @@
 -define(PROVIDER, audit).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova audit` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -33,6 +51,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova audit`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     App = rebar3_nova_utils:get_app_name(State),
@@ -253,10 +272,18 @@ parse_term(Text) ->
             error
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
 
+-doc """
+Split routes from `collect_routes/1` into warnings and infos, sorted by
+path and method. Each unsecured mutating route is a warning, each path
+that accepts any method one more, and each unsecured GET an info.
+""".
+-spec classify_findings([{binary(), binary(), false | {atom(), atom()}, module(), boolean()}]) ->
+    {[io_lib:chars()], [io_lib:chars()]}.
 classify_findings(Routes) ->
     Sorted = lists:sort(fun route_order/2, Routes),
     Wildcards = lists:usort([{Path, Module} || {Path, _M, _S, Module, true} <- Sorted]),
@@ -290,6 +317,15 @@ is_mutation(~"delete") -> true;
 is_mutation(~"patch") -> true;
 is_mutation(_) -> false.
 
+-doc """
+The controller routes of a compiled dispatch table as
+`{Path, Method, Secure, Module, AnyMethod}`, with the path in OpenAPI style
+and the method lowercase. A route for any method is expanded into GET,
+POST, PUT, DELETE and PATCH with `AnyMethod` set to `true`. Static files,
+error pages and cowboy handlers are left out.
+""".
+-spec collect_routes(nova_routing_trie:trie()) ->
+    [{binary(), binary(), false | {atom(), atom()}, module(), boolean()}].
 collect_routes(Dispatch) ->
     lists:flatmap(fun classify_route/1, rebar3_nova_dispatch:routes(Dispatch)).
 

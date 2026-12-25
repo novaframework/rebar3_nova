@@ -1,4 +1,12 @@
 -module(rebar3_nova_gen_auth).
+-moduledoc """
+`rebar3 nova gen_auth`: generates email and password authentication on top
+of Kura: a migration for the `users` and `user_tokens` tables, the two Kura
+schemas, an `<app>_accounts` context, an `<app>_auth` security module, the
+session, registration and user controllers, and a Common Test suite. Files
+that exist are left alone. It then prints the remaining steps, including
+the route groups to add to the router. It takes no options.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -11,11 +19,13 @@
     route_hints/1
 ]).
 
+-doc "How a generated controller stores the session token: `sign_in` or `set`, see `session_write/0`.".
 -type session_write() :: sign_in | set.
 
 -define(PROVIDER, gen_auth).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova gen_auth` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -31,6 +41,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova gen_auth`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     rebar_paths:set_paths([deps, plugins], State),
@@ -47,6 +58,7 @@ do(State) ->
     print_instructions(App),
     {ok, State}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -424,6 +436,13 @@ generate_accounts(App, AppDir) ->
 %% Auth security module
 %%======================================================================
 
+-doc """
+Write `src/<App>_auth.erl`, whose `require_authenticated/1` security
+function looks the session token up through `<App>_accounts` and answers
+401 with a JSON error when there is no valid session. Returns `skipped`
+when the file exists.
+""".
+-spec generate_auth(string(), file:filename_all()) -> ok | skipped.
 generate_auth(App, AppDir) ->
     Mod = App ++ "_auth",
     Accounts = App ++ "_accounts",
@@ -630,6 +649,12 @@ generate_user_controller(App, AppDir, SessionWrite) ->
 %% Test suite
 %%======================================================================
 
+-doc """
+Write `test/<App>_auth_SUITE.erl`, which exercises registration, login,
+logout, the current user and the password and email updates over HTTP on
+`localhost:8080`. Returns `skipped` when the file exists.
+""".
+-spec generate_test_suite(string(), file:filename_all()) -> ok | skipped.
 generate_test_suite(App, AppDir) ->
     Suite = App ++ "_auth_SUITE",
     FileName = filename:join([AppDir, "test", Suite ++ ".erl"]),

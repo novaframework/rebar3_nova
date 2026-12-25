@@ -1,4 +1,16 @@
 -module(rebar3_nova_release).
+-moduledoc """
+`rebar3 nova release`: builds a release by running
+`rebar3 as <profile> release`.
+
+Options:
+
+- `--profile`, `-p`: the profile to build the release with, `prod` by default.
+
+Unlike the other `nova` commands it does not compile the default profile
+first, so that profile's build output does not end up on the code path of
+the release build. Aborts when the release fails.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -11,6 +23,7 @@
 %% there (ErlyDTL does) then leave them out of the profile's build.
 -define(DEPS, []).
 
+-doc "Register the `rebar3 nova release` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -28,6 +41,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova release`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Args, _} = rebar_state:command_parsed_args(State),
@@ -46,6 +60,7 @@ do(State) ->
 as_args(Profile) ->
     [Profile, "release"].
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).

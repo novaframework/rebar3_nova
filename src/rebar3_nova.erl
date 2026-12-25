@@ -1,7 +1,21 @@
 -module(rebar3_nova).
+-moduledoc """
+Entry point of the rebar3_nova plugin. rebar3 calls `init/1` when it loads
+the plugin, which registers every `rebar3 nova` provider.
+
+See the README and the commands guide for what each command does.
+""".
 
 -export([init/1]).
 
+-doc """
+Register the `nova` namespace providers (`help`, `serve`, `routes`,
+`openapi`, the generators, `middleware`, `config`, `audit`, `doctor`,
+`release`, `new`).
+
+Aborts unless rebar3's version parses as 3.16 or later, or as a git build
+(which only logs a notice).
+""".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     {ok, Vsn} = application:get_key(rebar, vsn),
