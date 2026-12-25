@@ -19,7 +19,8 @@
     config_leaves_checked_settings_out_for_a_nova_without_them/1,
     config_never_shows_a_secret/1,
     config_points_out_a_removed_setting/1,
-    release_runs_as_the_profile/1
+    release_runs_as_the_profile/1,
+    routes_declares_no_options/1
 ]).
 
 -define(SETTINGS, rebar3_nova_test_settings).
@@ -41,7 +42,8 @@ all() ->
         config_leaves_checked_settings_out_for_a_nova_without_them,
         config_never_shows_a_secret,
         config_points_out_a_removed_setting,
-        release_runs_as_the_profile
+        release_runs_as_the_profile,
+        routes_declares_no_options
     ].
 
 middleware_formats_controller_routes(_Config) ->
@@ -169,6 +171,11 @@ config_points_out_a_removed_setting(_Config) ->
 
 release_runs_as_the_profile(_Config) ->
     ?assertEqual(["prod", "release"], rebar3_nova_release:as_args("prod")).
+
+routes_declares_no_options(_Config) ->
+    {ok, State} = rebar3_nova_routes:init(rebar_state:new()),
+    Provider = providers:get_provider(routes, rebar_state:providers(State), nova),
+    ?assertEqual([], providers:opts(Provider)).
 
 route(Route) ->
     lists:flatten(io_lib:format("~ts", [rebar3_nova_middleware:format_route(Route)])).
