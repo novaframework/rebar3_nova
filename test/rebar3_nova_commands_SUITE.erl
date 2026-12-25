@@ -20,7 +20,8 @@
     config_never_shows_a_secret/1,
     config_points_out_a_removed_setting/1,
     release_runs_as_the_profile/1,
-    routes_declares_no_options/1
+    routes_declares_no_options/1,
+    help_lists_every_command/1
 ]).
 
 -define(SETTINGS, rebar3_nova_test_settings).
@@ -43,7 +44,8 @@ all() ->
         config_never_shows_a_secret,
         config_points_out_a_removed_setting,
         release_runs_as_the_profile,
-        routes_declares_no_options
+        routes_declares_no_options,
+        help_lists_every_command
     ].
 
 middleware_formats_controller_routes(_Config) ->
@@ -176,6 +178,23 @@ routes_declares_no_options(_Config) ->
     {ok, State} = rebar3_nova_routes:init(rebar_state:new()),
     Provider = providers:get_provider(routes, rebar_state:providers(State), nova),
     ?assertEqual([], providers:opts(Provider)).
+
+help_lists_every_command(_Config) ->
+    {ok, State} = rebar3_nova:init(rebar_state:new()),
+    Names = [
+        atom_to_list(providers:impl(P))
+     || P <- providers:get_providers_by_namespace(nova, rebar_state:providers(State)),
+        providers:impl(P) =/= help
+    ],
+    ok = ct:capture_start(),
+    {ok, _} = rebar3_nova_prv:do(State),
+    ok = ct:capture_stop(),
+    Output = lists:flatten(ct:capture_get()),
+    Listed = [
+        Name
+     || "  " ++ Line <- string:split(Output, "\n", all), [Name | _] <- [string:lexemes(Line, " ")]
+    ],
+    ?assertEqual(lists:sort(Names), lists:sort(Listed)).
 
 route(Route) ->
     lists:flatten(io_lib:format("~ts", [rebar3_nova_middleware:format_route(Route)])).

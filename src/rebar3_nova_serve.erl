@@ -81,8 +81,10 @@ init(State) ->
                 "to rebar.config {shell, [{apps, Apps}]} or "
                 "relx apps if not specified."}
         ]},
-        {short_desc, "Automatically run compile task on change of source file and reload modules."},
-        {desc, ""},
+        {short_desc, "Run the project in a shell, reloading code as files change"},
+        {desc,
+            "Starts the project in rebar3 shell and recompiles and reloads .erl and .dtl "
+            "files as they change"},
         {namespace, nova}
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
