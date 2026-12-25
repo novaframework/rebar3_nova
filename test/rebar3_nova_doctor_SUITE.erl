@@ -6,6 +6,7 @@
 -export([end_per_testcase/2]).
 -export([all/0]).
 -export([
+    routes_unrecognised_handler_is_a_warning/1,
     security_env_needs_an_exact_gitignore_line/1,
     security_flags_a_literal_cookie/1,
     security_asks_git_about_env/1,
@@ -48,6 +49,7 @@
 
 all() ->
     [
+        routes_unrecognised_handler_is_a_warning,
         parse_csv_empty,
         parse_csv_single,
         parse_csv_multiple,
@@ -301,6 +303,13 @@ routes_refused_setting_is_named(_Config) ->
         {error, {invalid_setting, security_reads_body, sometimes}}
     ),
     ?assertNotEqual(nomatch, string:find(lists:flatten(Msg), "security_reads_body")).
+
+routes_unrecognised_handler_is_a_warning(_Config) ->
+    Future = {nova_handler_value, test_app, a_later_shape},
+    {ok, Trie} = nova_routing_trie:insert(~"/future", ~"GET", Future, nova_routing_trie:new()),
+    [_Count, {warn, Msg, Hint}] = route_findings({ok, Trie}),
+    ?assertNotEqual(nomatch, string:find(lists:flatten(Msg), "GET /future")),
+    ?assertNotEqual(nomatch, string:find(lists:flatten(Hint), "rebar3_nova")).
 
 route_findings(Result) ->
     rebar3_nova_doctor:route_findings(Result).
