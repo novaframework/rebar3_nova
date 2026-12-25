@@ -1,4 +1,12 @@
 -module(rebar3_nova_middleware).
+-moduledoc """
+`rebar3 nova middleware`: prints the global Nova plugins from the
+project's sys.config, then each route group of the project's router with
+its prefix, security setting, plugins (its own, or the global ones it
+inherits) and routes. The router's `routes/1` is called with the
+configured environment, or `routes/0` when the router has no `routes/1`.
+It takes no options.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -8,6 +16,7 @@
 -define(PROVIDER, middleware).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova middleware` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -23,6 +32,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova middleware`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     rebar_paths:set_paths([deps, plugins], State),
@@ -45,6 +55,7 @@ do(State) ->
     print_groups(Groups, GlobalPlugins),
     {ok, State}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).

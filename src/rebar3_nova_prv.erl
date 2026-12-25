@@ -1,4 +1,8 @@
 -module(rebar3_nova_prv).
+-moduledoc """
+`rebar3 nova help`: a placeholder command that prints `This is Nova!`.
+It takes no options.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -8,6 +12,7 @@
 %% ===================================================================
 %% Public API
 %% ===================================================================
+-doc "Register the `rebar3 nova help` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -29,11 +34,13 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova help`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     io:format("This is Nova!"),
     {ok, State}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).

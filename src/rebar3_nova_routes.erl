@@ -1,4 +1,12 @@
 -module(rebar3_nova_routes).
+-moduledoc """
+`rebar3 nova routes`: compiles the project's routes with the project's own
+Nova and prints one line per route, sorted: the method, the path (or the
+status code of an error-page route), the handler and, for a route bound to
+a host, the host.
+
+It declares a `--list` option, which the command currently ignores.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -13,6 +21,7 @@
 %% ===================================================================
 %% Public API
 %% ===================================================================
+-doc "Register the `rebar3 nova routes` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -33,6 +42,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova routes`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     App = rebar3_nova_utils:get_app_name(State),
@@ -40,6 +50,7 @@ do(State) ->
     print_routes(Dispatch),
     {ok, State}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -47,6 +58,8 @@ format_error(Reason) ->
 %% ===================================================================
 %% Private functions
 %% ===================================================================
+-doc "Print every route of a compiled dispatch table, one per line, sorted.".
+-spec print_routes(nova_routing_trie:trie()) -> ok.
 print_routes(Dispatch) ->
     Routes = lists:sort(nova_routing_trie:routes(Dispatch)),
     [print_route(Route) || Route <- Routes],

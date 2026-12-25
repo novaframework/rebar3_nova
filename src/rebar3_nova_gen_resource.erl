@@ -1,4 +1,16 @@
 -module(rebar3_nova_gen_resource).
+-moduledoc """
+`rebar3 nova gen_resource`: writes a controller as `rebar3 nova gen_controller`
+does, a request-body JSON schema at `priv/schemas/<singular name>.json`,
+and prints route groups to paste into the router. Existing files are left
+alone.
+
+Options:
+
+- `--name`, `-n`: the resource name, such as `users`. Required.
+- `--actions`, `-a`: comma-separated actions, `list,show,create,update,delete`
+  by default.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -8,6 +20,7 @@
 -define(PROVIDER, gen_resource).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova gen_resource` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -28,6 +41,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova gen_resource`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Args, _} = rebar_state:command_parsed_args(State),
@@ -45,6 +59,7 @@ do(State) ->
             {ok, State}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).

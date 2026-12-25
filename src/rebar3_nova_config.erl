@@ -1,4 +1,12 @@
 -module(rebar3_nova_config).
+-moduledoc """
+`rebar3 nova config`: prints the settings Nova reads from the project's
+sys.config (the one `rebar3 shell` uses), each with its value, its default,
+or a note: missing when required, set under `nova` when Nova reads it from
+the bootstrap application, or no longer a setting. A set
+`secret_key_base` is never printed. Warns when `bootstrap_application`
+is not set. It takes no options.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -8,6 +16,7 @@
 -define(PROVIDER, config).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova config` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -23,6 +32,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova config`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     rebar_paths:set_paths([deps, plugins], State),
@@ -38,6 +48,13 @@ do(State) ->
     end,
     {ok, State}.
 
+-doc """
+How a setting stands in the config: `{set, Value}`, `{default, Default}`
+when unset, `missing` when unset and required, `{misplaced, Value, App}`
+when set under `nova` but read from the bootstrap application `App`,
+`secret` for a set `secret_key_base`, or `{removed, Replacement}` for a
+setting Nova no longer accepts.
+""".
 -type value() ::
     {set, term()}
     | {default, term()}
@@ -153,6 +170,7 @@ format_key({Key, {misplaced, Value, Bootstrap}}) ->
         Key, Value, Bootstrap
     ]).
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).

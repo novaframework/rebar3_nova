@@ -1,4 +1,10 @@
 -module(rebar3_nova_utils).
+-moduledoc """
+Helpers shared by the `rebar3 nova` providers: the project's first
+application and its directory, writing generated files, reading the
+project's sys.config, compiling its routes with the project's own Nova,
+and the defaults of the Nova version the project depends on.
+""".
 
 -export([
     get_app_name/1,
@@ -24,20 +30,28 @@
     to_list/1
 ]).
 
+-doc "The name of the first project application in the rebar3 state.".
 -spec get_app_name(rebar_state:t()) -> atom().
 get_app_name(State) ->
     [Hd | _] = rebar_state:project_apps(State),
     erlang:binary_to_atom(rebar_app_info:name(Hd)).
 
+-doc "The directory of the first project application in the rebar3 state.".
 -spec get_app_dir(rebar_state:t()) -> file:filename().
 get_app_dir(State) ->
     [Hd | _] = rebar_state:project_apps(State),
     to_list(filename:flatten(rebar_app_info:dir(Hd))).
 
+-doc "Create the parent directories of `Path`, as `filelib:ensure_dir/1` does.".
 -spec ensure_dir(file:filename_all()) -> ok | {error, file:posix()}.
 ensure_dir(Path) ->
     filelib:ensure_dir(Path).
 
+-doc """
+Write `Content` to `Path`, creating its parent directories, and log the
+file as created. Crashes with a `badmatch` if a directory or the file
+cannot be written.
+""".
 -spec write_file(file:filename_all(), iodata()) -> ok.
 write_file(Path, Content) ->
     ok = ensure_dir(Path),
@@ -45,6 +59,10 @@ write_file(Path, Content) ->
     log_info("Created ~s", [Path]),
     ok.
 
+-doc """
+As `write_file/2`, unless `Path` is already a regular file: then it logs a
+warning, leaves the file alone and returns `skipped`.
+""".
 -spec write_file_if_not_exists(file:filename_all(), iodata()) -> ok | skipped.
 write_file_if_not_exists(Path, Content) ->
     case filelib:is_regular(Path) of
@@ -55,6 +73,11 @@ write_file_if_not_exists(Path, Content) ->
             write_file(Path, Content)
     end.
 
+-doc """
+Copy `PrivRelPath`, relative to this plugin's `priv` directory, to
+`DestPath`, creating its parent directories. Crashes with a `badmatch` if
+the copy fails.
+""".
 -spec copy_priv_file(file:filename(), file:filename()) -> ok.
 copy_priv_file(PrivRelPath, DestPath) ->
     PrivDir = code:priv_dir(rebar3_nova),
@@ -64,6 +87,10 @@ copy_priv_file(PrivRelPath, DestPath) ->
     log_info("Created ~s", [DestPath]),
     ok.
 
+-doc """
+Split a comma-separated action list such as `"list,show"` into atoms,
+trimming whitespace around each.
+""".
 -spec parse_actions(string()) -> [atom()].
 parse_actions(Str) ->
     Tokens = string:tokens(Str, ","),
@@ -78,6 +105,11 @@ sys_config_path(State) ->
         Path -> lists:flatten(io_lib:format("~ts", [Path]))
     end.
 
+-doc """
+The terms of the file at `sys_config_path/1`. A file holding a single list
+gives that list. Logs a warning and returns `[]` when the file cannot be
+read.
+""".
 -spec load_sys_config(rebar_state:t()) -> [{atom(), term()}].
 load_sys_config(State) ->
     ConfigPath = sys_config_path(State),
@@ -169,6 +201,7 @@ to_binary(Chars) ->
         Bin when is_binary(Bin) -> Bin
     end.
 
+-doc "Text as a list of Unicode code points.".
 -spec to_list(unicode:chardata()) -> string().
 to_list(Chars) ->
     case unicode:characters_to_list(Chars) of

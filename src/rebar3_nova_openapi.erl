@@ -1,4 +1,23 @@
 -module(rebar3_nova_openapi).
+-moduledoc """
+`rebar3 nova openapi`: writes an OpenAPI 3.0.3 JSON spec of the project's
+controller routes. Each operation gets an `operationId` of
+`module.function`, path parameters, and default responses. A route whose
+`json_schema` option names a schema under `priv/schemas` gets a request
+body that refers to it, and every JSON schema under `priv/schemas`
+becomes a component. Static files, error pages, inline funs and cowboy
+handlers are left out.
+
+Options:
+
+- `--output`, `-o`: the file to write. Defaults to
+  `priv/assets/openapi.json`, which apps made with `rebar3 nova new` serve
+  publicly under `/assets`.
+- `--title`, `-t`: the API title, the application name by default.
+- `--api-version`, `-v`: the API version, `0.1.0` by default.
+- `--prefix`, `-p`: only document paths under this prefix, such as `/api`.
+  Every controller route by default.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -21,6 +40,7 @@
 %% ===================================================================
 %% Public API
 %% ===================================================================
+-doc "Register the `rebar3 nova openapi` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -45,6 +65,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova openapi`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     [Hd | _] = rebar_state:project_apps(State),
@@ -78,6 +99,7 @@ do(State) ->
     rebar_api:info("OpenAPI spec written to ~s", [Output]),
     {ok, State}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -94,9 +116,12 @@ default_output(AppDir) ->
 %% ===================================================================
 %% Route collection
 %% ===================================================================
+-doc false.
+-spec collect_routes(nova_routing_trie:trie()) -> [{binary(), binary(), module(), atom(), term()}].
 collect_routes(Dispatch) ->
     collect_routes(Dispatch, ~"").
 
+-doc false.
 collect_routes(Dispatch, Prefix) ->
     [
         Route
@@ -133,6 +158,14 @@ expand_methods(Method, Path, Module, Function, Extra) ->
 %% ===================================================================
 %% Schema loading
 %% ===================================================================
+-doc """
+The JSON schemas under `AppDir/priv/schemas`, keyed by component name (see
+`component_names/1`), each made fit for `components/schemas` and with its
+`$ref`s pointed at components. Symlinks are skipped with a warning, and a
+file that is not a JSON object is skipped with a warning. Aborts when two
+files map to the same component name.
+""".
+-spec load_schemas(file:filename_all()) -> #{binary() => json:decode_value()}.
 load_schemas(AppDir) ->
     SchemaDir = filename:join([AppDir, "priv", "schemas"]),
     Files = schema_files(rebar3_nova_utils:to_list(SchemaDir)),
@@ -323,6 +356,19 @@ normalise_path([Segment | Rest], Reversed) -> normalise_path(Rest, [Segment | Re
 %% ===================================================================
 %% OpenAPI spec building
 %% ===================================================================
+-doc """
+The OpenAPI 3.0.3 document, as a map ready for `json:format/1`, for routes
+from `collect_routes/2` and schemas from `load_schemas/1`. A
+`components` section is added only when there are schemas. A handler that
+serves several routes gets the method and path appended to its
+`operationId` so each stays unique.
+""".
+-spec build_spec(
+    unicode:chardata(), unicode:chardata(), [{binary(), binary(), module(), atom(), term()}], #{
+        binary() => json:decode_value()
+    }
+) ->
+    map().
 build_spec(Title, Version, Routes, Schemas) ->
     Spec = #{
         ~"openapi" => ~"3.0.3",

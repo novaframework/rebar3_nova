@@ -1,4 +1,15 @@
 -module(rebar3_nova_gen_controller).
+-moduledoc """
+`rebar3 nova gen_controller`: writes `src/controllers/<app>_<name>_controller.erl`
+with a stub function per action. An existing file is left alone.
+
+Options:
+
+- `--name`, `-n`: the controller name. Required.
+- `--actions`, `-a`: comma-separated actions, `list,show,create,update,delete`
+  by default. `create` answers 201 with JSON, `delete` answers 204, any
+  other action answers JSON.
+""".
 
 -export([init/1, do/1, format_error/1]).
 -export([generate/4, generate_content/2]).
@@ -6,6 +17,7 @@
 -define(PROVIDER, gen_controller).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova gen_controller` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -25,6 +37,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova gen_controller`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Args, _} = rebar_state:command_parsed_args(State),
@@ -40,10 +53,15 @@ do(State) ->
             {ok, State}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
 
+-doc """
+Write the controller `<AppName>_<Name>_controller` with a stub per action
+under `AppDir/src/controllers/`. Returns `skipped` when the file exists.
+""".
 -spec generate(atom(), file:filename(), string(), [atom()]) -> ok | skipped.
 generate(AppName, AppDir, Name, Actions) ->
     ModName = io_lib:format("~s_~s_controller", [AppName, Name]),

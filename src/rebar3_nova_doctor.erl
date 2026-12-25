@@ -1,4 +1,33 @@
 -module(rebar3_nova_doctor).
+-moduledoc """
+`rebar3 nova doctor`: runs read-only checks against the project and prints
+the warnings and errors each section finds, then a count of ok, warning
+and error findings. The sections are:
+
+- `toolchain`: the OTP and rebar3 versions, and whether `.tool-versions`
+  or `mise.toml` pins them.
+- `project`: `bootstrap_application`, the router's `routes/1`, and whether
+  the `.app.src` lists nova.
+- `config`: the JSON library, the cowboy port, session settings, the Nova
+  environment, settings set under the wrong application, and the settings
+  a later Nova than 0.18 checks at boot.
+- `routes`: whether the routes compile, whether each handler function is
+  exported, and duplicate routes.
+- `deps`: `rebar.lock` and the active profiles.
+- `security`: an `erl_crash.dump` or an unignored `.env` in the project
+  root, and a literal cookie in `vm.args`.
+- `build`: whether `_build/default` and the application's ebin exist.
+
+A check that crashes is reported as an error. The command fails when there
+are errors.
+
+Options:
+
+- `--only`: comma-separated section ids to run.
+- `--skip`: comma-separated section ids to skip.
+- `--strict`, `-s`: fail on warnings as well as errors.
+- `--verbose`, `-v`: show the ok findings too.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -21,6 +50,7 @@
 -define(PROVIDER, doctor).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova doctor` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -45,6 +75,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova doctor`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Opts, _Args} = rebar_state:command_parsed_args(State),
@@ -72,6 +103,7 @@ do(State) ->
         {error, Reason} -> {error, Reason}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -443,6 +475,15 @@ route_findings({error, {invalid_setting, Setting, Reason}}) ->
             "router or under {nova, [...]} in sys.config"}
     ].
 
+-doc """
+Each URL route of a compiled dispatch table with the function that serves
+it, as `{Path, Method, Module, Function, Arity}`. A cowboy handler is
+reported as `Handler:init/2`; an anonymous fun, a static file or an error
+page as `Module`, `'$callback'` and `captured`; an unrecognised handler as
+`unknown`, `unknown` and `1`.
+""".
+-spec collect_route_handlers(nova_routing_trie:trie()) ->
+    [{binary(), '_' | binary(), module(), atom(), 1 | 2 | captured}].
 collect_route_handlers(Dispatch) ->
     [extract_handler(Route) || Route <- rebar3_nova_dispatch:routes(Dispatch)].
 

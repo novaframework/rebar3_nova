@@ -1,4 +1,24 @@
 -module(rebar3_nova_new).
+-moduledoc """
+`rebar3 nova new`: creates a Nova project in a new directory named after
+the project, with a rebar.config, application, supervisor, router, a
+controller, dev and prod sys.config and vm.args, a release hook that
+requires a cookie, `.tool-versions`, `.gitignore` and a favicon.
+
+The name is the first argument or `--name`, `-n`. Fails when the directory
+already exists. Every other option is a boolean flag, off by default:
+
+- `--kura`: the Kura database layer, a repo module, `src/migrations/` and a
+  Postgres `docker-compose.yml`.
+- `--pgo`: the pgo PostgreSQL client and a Postgres `docker-compose.yml`.
+  Cannot be combined with `--kura`.
+- `--arizona`: Arizona live views (a home live view, layout and CSS) in
+  place of the ErlyDTL view and controller.
+- `--lfe`: LFE source files in place of Erlang.
+- `--ci`: a GitHub Actions workflow using erlang-ci.
+- `--docker`: a `Dockerfile` and `.dockerignore` for a prod release.
+- `--otel`: OpenTelemetry instrumentation.
+""".
 
 -export([init/1, do/1, format_error/1]).
 -export([generate_project/2, validate_flags/1, resolve_name/2]).
@@ -6,6 +26,7 @@
 -define(PROVIDER, new).
 -define(DEPS, []).
 
+-doc "Register the `rebar3 nova new` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -31,6 +52,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova new`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Opts, Args} = rebar_state:command_parsed_args(State),
@@ -45,6 +67,7 @@ do(State) ->
             {error, Reason}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -77,6 +100,8 @@ parse_flags(Opts) ->
         otel => proplists:get_value(otel, Opts, false)
     }.
 
+-doc "`ok`, or an error message when the flags conflict (`--kura` with `--pgo`).".
+-spec validate_flags(map()) -> ok | {error, string()}.
 validate_flags(#{kura := true, pgo := true}) ->
     {error,
         "--kura and --pgo are mutually exclusive: kura_postgres already brings its own "
@@ -88,6 +113,20 @@ validate_flags(_) ->
 %% Project generation
 %%======================================================================
 
+-doc """
+Write a new project into the directory `Name` with the files `Flags`
+selects. Raises `{dir_exists, Name}` when the directory exists; a file
+that cannot be written crashes.
+""".
+-spec generate_project(string(), #{
+    kura := boolean(),
+    pgo := boolean(),
+    arizona := boolean(),
+    lfe := boolean(),
+    ci := boolean(),
+    docker := boolean(),
+    otel := boolean()
+}) -> ok.
 generate_project(Name, Flags) ->
     case filelib:is_dir(Name) of
         true ->
