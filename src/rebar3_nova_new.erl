@@ -1,4 +1,24 @@
 -module(rebar3_nova_new).
+-moduledoc """
+`rebar3 nova new`: creates a Nova project in a new directory named after
+the project, with a rebar.config, application, supervisor, router, a
+controller, dev and prod sys.config and vm.args, a release hook that
+requires a cookie, `.tool-versions`, `.gitignore` and a favicon.
+
+The name is the first argument or `--name`, `-n`. Fails when the directory
+already exists. Every other option is a boolean flag, off by default:
+
+- `--kura`: the Kura database layer, a repo module, `src/migrations/` and a
+  Postgres `docker-compose.yml`.
+- `--pgo`: the pgo PostgreSQL client and a Postgres `docker-compose.yml`.
+  Cannot be combined with `--kura`.
+- `--arizona`: Arizona live views (a home live view, layout and CSS) in
+  place of the ErlyDTL view and controller.
+- `--lfe`: LFE source files in place of Erlang.
+- `--ci`: a GitHub Actions workflow using erlang-ci.
+- `--docker`: a `Dockerfile` and `.dockerignore` for a prod release.
+- `--otel`: OpenTelemetry instrumentation.
+""".
 
 -export([init/1, do/1, format_error/1]).
 -export([generate_project/2, validate_flags/1, resolve_name/2]).
@@ -6,6 +26,7 @@
 -define(PROVIDER, new).
 -define(DEPS, []).
 
+-doc "Register the `rebar3 nova new` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -31,6 +52,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova new`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Opts, Args} = rebar_state:command_parsed_args(State),
@@ -45,6 +67,7 @@ do(State) ->
             {error, Reason}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -77,6 +100,8 @@ parse_flags(Opts) ->
         otel => proplists:get_value(otel, Opts, false)
     }.
 
+-doc "`ok`, or an error message when the flags conflict (`--kura` with `--pgo`).".
+-spec validate_flags(map()) -> ok | {error, string()}.
 validate_flags(#{kura := true, pgo := true}) ->
     {error,
         "--kura and --pgo are mutually exclusive: kura_postgres already brings its own "
@@ -88,6 +113,20 @@ validate_flags(_) ->
 %% Project generation
 %%======================================================================
 
+-doc """
+Write a new project into the directory `Name` with the files `Flags`
+selects. Raises `{dir_exists, Name}` when the directory exists; a file
+that cannot be written crashes.
+""".
+-spec generate_project(string(), #{
+    kura := boolean(),
+    pgo := boolean(),
+    arizona := boolean(),
+    lfe := boolean(),
+    ci := boolean(),
+    docker := boolean(),
+    otel := boolean()
+}) -> ok.
 generate_project(Name, Flags) ->
     case filelib:is_dir(Name) of
         true ->
@@ -195,8 +234,11 @@ rebar_deps(Flags) ->
         case maps:get(otel, Flags) of
             true ->
                 [
-                    ",\n    {opentelemetry, \"~> 1.7\"},\n    {opentelemetry_api, \"~> 1.5\"},\n"
-                    "    {opentelemetry_exporter, \"~> 1.11\"},\n    {opentelemetry_nova, \"~> 0.2\"}"
+                    ",\n    {opentelemetry, \"~> 1.7\"},\n",
+                    "    {opentelemetry_api, \"~> 1.5\"},\n",
+                    "    {opentelemetry_experimental, \"~> 0.6.0\"},\n",
+                    "    {opentelemetry_exporter, \"~> 1.11\"},\n",
+                    "    {opentelemetry_nova, \"~> 0.5.1\"}"
                 ];
             false ->
                 []
@@ -393,7 +435,10 @@ app_src_applications(Flags) ->
         case maps:get(otel, Flags) of
             true ->
                 [
-                    ",\n        opentelemetry_exporter,\n        opentelemetry,\n        opentelemetry_nova"
+                    ",\n        opentelemetry_exporter,\n",
+                    "        opentelemetry_experimental,\n",
+                    "        opentelemetry,\n",
+                    "        opentelemetry_nova"
                 ];
             false ->
                 []
@@ -404,8 +449,14 @@ app_src_applications(Flags) ->
 %% app.erl / app.lfe
 %%======================================================================
 
-generate_app(Name, #{lfe := true}) ->
+generate_app(Name, #{lfe := true} = Flags) ->
     Path = filename:join([Name, "src", Name ++ "_app.lfe"]),
+    StartSup = ["(", Name, ".sup:start_link)"],
+    Start =
+        case maps:get(otel, Flags) of
+            true -> ["  (let (('ok (opentelemetry_nova:setup)))\n    ", StartSup, "))\n\n"];
+            false -> ["  ", StartSup, ")\n\n"]
+        end,
     Content = [
         "(defmodule ",
         Name,
@@ -420,9 +471,7 @@ generate_app(Name, #{lfe := true}) ->
         "  (log-info \"Starting ",
         Name,
         " application ...\")\n",
-        "  (",
-        Name,
-        ".sup:start_link))\n\n",
+        Start,
         "(defun stop ()\n",
         "  (",
         Name,
@@ -728,8 +777,10 @@ sys_config_nova(Name, Env, Flags) ->
         "     {environment, ",
         EnvName,
         "},\n",
+        sys_config_secret(Env),
         "     {cowboy_configuration, #{\n",
         "         port => 8080",
+        sys_config_stream_handlers(Flags),
         sys_config_middlewares(Flags),
         "\n",
         "     }},\n",
@@ -737,10 +788,46 @@ sys_config_nova(Name, Env, Flags) ->
         Name,
         "},\n",
         "     {plugins, [\n",
+        sys_config_otel_plugin(Flags),
         "         {pre_request, nova_request_plugin, #{decode_json_body => true}}\n",
         "     ]}\n",
         " ]}"
     ].
+
+sys_config_secret(dev) ->
+    [];
+sys_config_secret(prod) ->
+    [
+        "     %% Signs session ids and CSRF tokens on a Nova later than 0.18, which\n",
+        "     %% does not start with SECRET_KEY_BASE unset. Make one with\n",
+        "     %% base64:encode(crypto:strong_rand_bytes(48)). in an Erlang shell, or\n",
+        "     %% openssl rand -base64 48, and give every node the same one.\n",
+        "     {secret_key_base, <<\"${SECRET_KEY_BASE}\">>},\n"
+    ].
+
+sys_config_stream_handlers(#{otel := true}) ->
+    [
+        ",\n",
+        "         %% nova_sup's default handlers, with otel_nova_stream_h first: it starts\n",
+        "         %% and ends the server span.\n",
+        "         stream_handlers => [\n",
+        "             otel_nova_stream_h,\n",
+        "             nova_stream_h,\n",
+        "             cowboy_compress_h,\n",
+        "             cowboy_stream_h\n",
+        "         ]"
+    ];
+sys_config_stream_handlers(_Flags) ->
+    [].
+
+sys_config_otel_plugin(#{otel := true}) ->
+    [
+        "         %% First: it attaches the trace context, so spans from later plugins and\n",
+        "         %% controllers are children of the server span.\n",
+        "         {pre_request, otel_nova_plugin, #{}},\n"
+    ];
+sys_config_otel_plugin(_Flags) ->
+    [].
 
 sys_config_middlewares(#{arizona := true}) ->
     [
@@ -852,11 +939,11 @@ sys_config_db(Name, prod, #{pgo := true}) ->
 sys_config_db(_Name, _Env, _Flags) ->
     [].
 
-sys_config_arizona(Name, #{arizona := true}) ->
+sys_config_arizona(Name, #{arizona := true} = Flags) ->
     [
         " {arizona_nova, [\n",
         "     %% These routes are served by arizona_cowboy_middleware, before nova_router,\n",
-        "     %% so the global Nova plugins (CSRF, auth, headers, otel) do not run on them.\n",
+        arizona_plugins_comment(Flags),
         "     {routes, [\n",
         "         {live, ~\"/\", ",
         Name,
@@ -871,6 +958,15 @@ sys_config_arizona(Name, #{arizona := true}) ->
 sys_config_arizona(_Name, _Flags) ->
     [].
 
+arizona_plugins_comment(#{otel := true}) ->
+    [
+        "     %% so the global Nova plugins (CSRF, auth, headers) do not run on them.\n",
+        "     %% otel_nova_stream_h still creates their server spans, but without the\n",
+        "     %% route name, and their own spans are not children of the server span.\n"
+    ];
+arizona_plugins_comment(_Flags) ->
+    "     %% so the global Nova plugins (CSRF, auth, headers, otel) do not run on them.\n".
+
 sys_config_otel(dev, #{otel := true}) ->
     [
         " {opentelemetry, [\n",
@@ -882,7 +978,21 @@ sys_config_otel(prod, #{otel := true}) ->
     [
         " {opentelemetry, [\n",
         "     {span_processor, batch},\n",
-        "     {traces_exporter, {opentelemetry_exporter, #{endpoints => [\"${OTEL_ENDPOINT}\"]}}}\n",
+        "     %% OTLP over HTTP to OTEL_EXPORTER_OTLP_ENDPOINT, default http://localhost:4318\n",
+        "     {traces_exporter, otlp}\n",
+        " ]},\n",
+        " {opentelemetry_experimental, [\n",
+        "     %% HTTP server metrics over OTLP to the same endpoint, path /v1/metrics\n",
+        "     {readers, [\n",
+        "         #{module => otel_metric_reader,\n",
+        "           config => #{export_interval_ms => 10000,\n",
+        "                       exporter => {otel_exporter_metrics_otlp, #{}}}}\n",
+        "     ]}\n",
+        " ]},\n",
+        " {opentelemetry_nova, [\n",
+        "     %% Ignore traceparent and baggage from clients. Set to true only behind a\n",
+        "     %% gateway that strips or sets these headers itself.\n",
+        "     {trust_incoming_context, false}\n",
         " ]}"
     ];
 sys_config_otel(_Env, _Flags) ->
@@ -1219,8 +1329,11 @@ maybe_generate_docker(Name, #{docker := true}) ->
         "ENV ERL_EPMD_ADDRESS=127.0.0.1\n\n",
         "USER app\n\n",
         "EXPOSE 8080\n\n",
-        "# RELEASE_COOKIE is required, or the node refuses to start:\n",
-        "#   docker run -e RELEASE_COOKIE=\"$(openssl rand -hex 32)\" -p 8080:8080 <image>\n",
+        "# RELEASE_COOKIE is required, or the node refuses to start. SECRET_KEY_BASE\n",
+        "# fills secret_key_base in config/prod_sys.config.src, and a Nova later than\n",
+        "# 0.18 refuses to start without it:\n",
+        "#   docker run -e RELEASE_COOKIE=\"$(openssl rand -hex 32)\" \\\n",
+        "#     -e SECRET_KEY_BASE=\"$(openssl rand -base64 48)\" -p 8080:8080 <image>\n",
         "CMD [\"bin/",
         Name,
         "\", \"foreground\"]\n"

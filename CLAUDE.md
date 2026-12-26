@@ -11,7 +11,7 @@ rebar3 compile
 ```bash
 rebar3 new nova myapp        # Create new Nova project
 rebar3 nova serve            # Dev server with file watching + hot reload
-rebar3 nova routes           # Display routing tree
+rebar3 nova routes           # List compiled routes
 rebar3 nova gen_controller   # Generate controller module
 rebar3 nova gen_resource     # Generate controller + schema + route snippets
 rebar3 nova gen_test         # Generate CT test suite
@@ -21,14 +21,14 @@ rebar3 nova middleware       # Show plugin/middleware chains
 rebar3 nova config           # Show Nova configuration
 rebar3 nova audit            # Security audit of routes
 rebar3 nova doctor           # Diagnose project health (toolchain, config, routes, build, ...)
-rebar3 nova release          # Build release (regenerates OpenAPI if schemas or json_type routes exist)
+rebar3 nova release          # Build release (rebar3 as <profile> release)
 ```
 
 ## Key modules
 - `rebar3_nova.erl` — plugin registration, rebar3 version check
 - `rebar3_nova_prv.erl` — base provider (help)
 - `rebar3_nova_serve.erl` — dev server with inotify file watching, hot reload via `code:load_binary/3`
-- `rebar3_nova_routes.erl` — route tree display with Unicode box-drawing
+- `rebar3_nova_routes.erl` — compiled route listing, one line per route, sorted
 - `rebar3_nova_gen_controller.erl` — controller scaffolding
 - `rebar3_nova_gen_resource.erl` — full resource scaffolding (controller + schema + routes)
 - `rebar3_nova_gen_test.erl` — CT test suite generation
@@ -51,7 +51,7 @@ rebar3 nova release          # Build release (regenerates OpenAPI if schemas or 
 - `priv/templates/nova_websocket.template` — WebSocket module
 
 ## Architecture
-Uses rebar3 provider pattern. Each command is a separate provider module in the `nova` namespace. All depend on `{default, compile}`.
+Uses rebar3 provider pattern. Each command is a separate provider module in the `nova` namespace. All depend on `{default, compile}` except `release`, which runs `rebar3 as <profile> release` without compiling the default profile first: a default compile leaves `_build/default` on the code path, and ErlyDTL then skips templates it can already load, so they miss the release.
 
 ## Git workflow
 Default branch is `master`. NEVER push directly — always create a PR.

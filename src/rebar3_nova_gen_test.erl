@@ -1,4 +1,16 @@
 -module(rebar3_nova_gen_test).
+-moduledoc """
+`rebar3 nova gen_test`: writes a Common Test suite,
+`test/<app>_<name>_controller_SUITE.erl`, with one HTTP test case per route
+of the controller `<app>_<name>_controller`. The routes are read from the
+project's compiled router; when the controller has none, the suite assumes
+the routes `rebar3 nova gen_resource` suggests under `/<name>`, with a
+warning. An existing suite is left alone.
+
+Options:
+
+- `--name`, `-n`: the resource name. Required.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -8,6 +20,7 @@
 -define(PROVIDER, gen_test).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova gen_test` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -25,6 +38,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova gen_test`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Args, _} = rebar_state:command_parsed_args(State),
@@ -53,10 +67,12 @@ do(State) ->
             {ok, State}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
 
+-doc "A controller route as `{Method, Path, Function}`, the method lowercase or `any`.".
 -type route() :: {Method :: binary(), Path :: binary(), Function :: atom()}.
 
 -doc "The routes served by `Controller` in a compiled dispatch table, in path order.".

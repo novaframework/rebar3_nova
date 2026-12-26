@@ -1,4 +1,33 @@
 -module(rebar3_nova_doctor).
+-moduledoc """
+`rebar3 nova doctor`: runs read-only checks against the project and prints
+the warnings and errors each section finds, then a count of ok, warning
+and error findings. The sections are:
+
+- `toolchain`: the OTP and rebar3 versions, and whether `.tool-versions`
+  or `mise.toml` pins them.
+- `project`: `bootstrap_application`, the router's `routes/1`, and whether
+  the `.app.src` lists nova.
+- `config`: the JSON library, the cowboy port, session settings, the Nova
+  environment, settings set under the wrong application, and the settings
+  a later Nova than 0.18 checks at boot.
+- `routes`: whether the routes compile, whether each handler function is
+  exported, and duplicate routes.
+- `deps`: `rebar.lock` and the active profiles.
+- `security`: an `erl_crash.dump` or an unignored `.env` in the project
+  root, and a literal cookie in `vm.args`.
+- `build`: whether `_build/default` and the application's ebin exist.
+
+A check that crashes is reported as an error. The command fails when there
+are errors.
+
+Options:
+
+- `--only`: comma-separated section ids to run.
+- `--skip`: comma-separated section ids to skip.
+- `--strict`, `-s`: fail on warnings as well as errors.
+- `--verbose`, `-v`: show the ok findings too.
+""".
 
 -export([init/1, do/1, format_error/1]).
 
@@ -11,6 +40,9 @@
     section_status/1,
     parse_csv/1,
     config_findings/3,
+    environment_findings/2,
+    settings_findings/3,
+    route_findings/1,
     security_findings/1
 ]).
 -endif.
@@ -18,6 +50,7 @@
 -define(PROVIDER, doctor).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova doctor` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -42,6 +75,7 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova doctor`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     {Opts, _Args} = rebar_state:command_parsed_args(State),
@@ -69,6 +103,7 @@ do(State) ->
         {error, Reason} -> {error, Reason}
     end.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -191,8 +226,11 @@ check_config(State) ->
     AppName = rebar3_nova_utils:get_app_name(State),
     Config = rebar3_nova_utils:load_sys_config(State),
     Bootstrap = bootstrap_app(Config, AppName),
-    JsonLib = proplists:get_value(json_lib, app_env(Config, Bootstrap), thoas),
-    config_findings(Config, AppName, json_lib_status(JsonLib)).
+    Default = rebar3_nova_utils:default_json_lib(),
+    JsonLib = proplists:get_value(json_lib, app_env(Config, Bootstrap), Default),
+    config_findings(Config, AppName, json_lib_status(JsonLib)) ++
+        environment_findings(Config, rebar3_nova_utils:default_environment()) ++
+        settings_findings(Config, AppName, rebar3_nova_utils:settings_module()).
 
 -doc """
 Findings for a sys.config. `json_lib` and `use_sessions` are read from the
@@ -204,7 +242,7 @@ config_findings(Config, AppName, JsonStatus) ->
     NovaConfig = app_env(Config, nova),
     Bootstrap = bootstrap_app(Config, AppName),
     BootstrapConfig = app_env(Config, Bootstrap),
-    JsonLib = proplists:get_value(json_lib, BootstrapConfig, thoas),
+    JsonLib = proplists:get_value(json_lib, BootstrapConfig, rebar3_nova_utils:default_json_lib()),
     Cowboy = proplists:get_value(cowboy_configuration, NovaConfig, #{port => 8080}),
     CowboyFinding =
         case maps:get(port, Cowboy, undefined) of
@@ -252,7 +290,10 @@ json_finding(JsonLib, ok) ->
     {ok, io_lib:format("json_lib = ~p", [JsonLib])};
 json_finding(JsonLib, missing) ->
     {error, io_lib:format("json_lib = ~p, but that module is not available", [JsonLib]),
-        "Add the library to deps, or remove json_lib to use the default (thoas)"};
+        io_lib:format(
+            "Add the library to deps, or remove json_lib to use the default (~p)",
+            [rebar3_nova_utils:default_json_lib()]
+        )};
 json_finding(JsonLib, incomplete) ->
     {error, io_lib:format("json_lib = ~p does not export encode/1 and decode/1", [JsonLib]),
         "Nova calls JsonLib:encode/1 and JsonLib:decode/1"};
@@ -299,6 +340,99 @@ session_findings(NovaConfig, BootstrapConfig, Bootstrap) ->
         end,
     Stale ++ [Sessions].
 
+-doc """
+A warning for a sys.config without `environment` where the project's Nova
+reads that as `prod`: the config `rebar3 shell` uses then runs without what
+`dev` turns on.
+""".
+-spec environment_findings([{atom(), term()}], atom()) -> [finding()].
+environment_findings(Config, Default) ->
+    case proplists:is_defined(environment, app_env(Config, nova)) of
+        false when Default =/= dev ->
+            [
+                {warn,
+                    io_lib:format("environment is not set, and this Nova reads that as ~p", [
+                        Default
+                    ]), "Add {environment, dev} under {nova, [...]} in the development sys.config"}
+            ];
+        _ ->
+            []
+    end.
+
+-doc """
+Findings for the settings a later Nova than 0.18 checks when it starts,
+checked with that Nova's own `Settings` module so the doctor refuses what
+the boot refuses. None for a Nova without one (`undefined`). The value of
+`secret_key_base` is in no finding.
+""".
+-spec settings_findings([{atom(), term()}], atom(), module() | undefined) -> [finding()].
+settings_findings(_Config, _AppName, undefined) ->
+    [];
+settings_findings(Config, AppName, Settings) ->
+    NovaConfig = app_env(Config, nova),
+    Bootstrap = bootstrap_app(Config, AppName),
+    Checked = rebar3_nova_utils:checked_settings(),
+    removed_settings(Settings, NovaConfig) ++
+        [
+            setting_finding(Settings, Key, Default, proplists:lookup(Key, NovaConfig))
+         || {Key, Default} <- Checked
+        ] ++
+        unsigned_token(NovaConfig) ++
+        misplaced_settings(
+            [Key || {Key, _Default} <- Checked], app_env(Config, Bootstrap), Bootstrap
+        ).
+
+removed_settings(Settings, NovaConfig) ->
+    [
+        {error, io_lib:format("~p is no longer a setting, and Nova does not start with it", [Key]),
+            io_lib:format("Use ~p", [Replacement])}
+     || {Key, Replacement} <- Settings:removed(), proplists:is_defined(Key, NovaConfig)
+    ].
+
+setting_finding(_Settings, secret_key_base, _Default, none) ->
+    {ok, "secret_key_base is not set"};
+setting_finding(Settings, secret_key_base, _Default, {secret_key_base, Secret}) ->
+    case Settings:checked(secret_key_base, Secret) of
+        {ok, _Keys} ->
+            {ok, "secret_key_base is set"};
+        {error, _Redacted} ->
+            {error, "secret_key_base is set to a value Nova does not start with",
+                Settings:expected(secret_key_base)}
+    end;
+setting_finding(_Settings, Key, Default, none) ->
+    {ok, io_lib:format("~p = ~p (default)", [Key, Default])};
+setting_finding(Settings, Key, _Default, {Key, Value}) ->
+    case Settings:checked(Key, Value) of
+        {ok, _Checked} ->
+            {ok, io_lib:format("~p = ~p", [Key, Value])};
+        {error, _Refused} ->
+            {error, io_lib:format("~p = ~p, which Nova does not start with", [Key, Value]),
+                Settings:expected(Key)}
+    end.
+
+unsigned_token(NovaConfig) ->
+    Stateless = proplists:get_value(csrf_token, NovaConfig) =:= stateless,
+    case Stateless andalso not proplists:is_defined(secret_key_base, NovaConfig) of
+        true ->
+            [
+                {error, "csrf_token is stateless and secret_key_base is not set",
+                    "Nova signs a stateless token with secret_key_base and does not start "
+                    "without it. Set secret_key_base, or csrf_token to session"}
+            ];
+        false ->
+            []
+    end.
+
+misplaced_settings(_Keys, _BootstrapConfig, nova) ->
+    [];
+misplaced_settings(Keys, BootstrapConfig, Bootstrap) ->
+    [
+        {warn, io_lib:format("~p is set under ~p", [Key, Bootstrap]),
+            "Nova reads this setting from {nova, [...]} alone, whichever application is the "
+            "bootstrap one"}
+     || Key <- Keys, proplists:is_defined(Key, BootstrapConfig)
+    ].
+
 bootstrap_app(Config, AppName) ->
     case proplists:get_value(bootstrap_application, app_env(Config, nova)) of
         Bootstrap when is_atom(Bootstrap), Bootstrap =/= undefined -> Bootstrap;
@@ -313,14 +447,9 @@ app_env(Config, App) ->
 
 check_routes(State) ->
     AppName = rebar3_nova_utils:get_app_name(State),
-    try rebar3_nova_utils:compile_routes(State, AppName) of
-        Dispatch ->
-            Routes = collect_route_handlers(Dispatch),
-            HandlerFindings = [check_handler(R) || R <- Routes],
-            DupFinding = check_duplicate_routes(Routes),
-            CountFinding =
-                {ok, io_lib:format("~b routes compiled", [length(Routes)])},
-            [CountFinding | HandlerFindings] ++ DupFinding
+    rebar_paths:set_paths([deps, plugins], State),
+    try
+        route_findings(rebar3_nova_utils:route_table([AppName]))
     catch
         Class:Reason ->
             [
@@ -329,6 +458,33 @@ check_routes(State) ->
             ]
     end.
 
+-spec route_findings(
+    {ok, nova_routing_trie:trie()} | {error, {invalid_setting, atom(), term()}}
+) -> [finding()].
+route_findings({ok, Dispatch}) ->
+    Routes = collect_route_handlers(Dispatch),
+    HandlerFindings = [check_handler(R) || R <- Routes],
+    DupFinding = check_duplicate_routes(Routes),
+    CountFinding =
+        {ok, io_lib:format("~b routes compiled", [length(Routes)])},
+    [CountFinding | HandlerFindings] ++ DupFinding;
+route_findings({error, {invalid_setting, Setting, Reason}}) ->
+    [
+        {error, rebar3_nova_utils:invalid_setting_message(Setting, Reason),
+            "Nova refuses to start with these routes. The setting is in a route group of the "
+            "router or under {nova, [...]} in sys.config"}
+    ].
+
+-doc """
+Each URL route of a compiled dispatch table with the function that serves
+it, as `{Path, Method, Module, Function, Arity}`. A cowboy handler is
+reported as `Handler:init/2`; an anonymous fun, a static file or an error
+page as `Module`, `'$callback'` and `captured`; a handler this plugin does
+not recognise, which the routes section reports as a warning, as
+`unknown`, `unknown` and `1`.
+""".
+-spec collect_route_handlers(nova_routing_trie:trie()) ->
+    [{binary(), '_' | binary(), module(), atom(), 1 | 2 | captured}].
 collect_route_handlers(Dispatch) ->
     [extract_handler(Route) || Route <- rebar3_nova_dispatch:routes(Dispatch)].
 
@@ -342,8 +498,11 @@ extract_handler({Path, Method, Payload}) ->
         unknown -> {Path, Method, unknown, unknown, 1}
     end.
 
-check_handler({_Path, _Method, unknown, _, _}) ->
-    {ok, "handler resolved by cowboy directly"};
+check_handler({Path, Method, unknown, _, _}) ->
+    {warn,
+        io_lib:format("~s ~s has a handler this rebar3_nova does not recognise", [
+            fmt_method(Method), Path
+        ]), "The project's nova is probably newer than the plugin: upgrade rebar3_nova"};
 check_handler({Path, Method, Mod, '$callback', captured}) ->
     code:ensure_loaded(Mod),
     {ok, io_lib:format("~s ~s -> ~s (callback fun)", [fmt_method(Method), Path, Mod])};

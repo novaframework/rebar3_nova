@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.13.1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.15.3
     with:
       otp-version: '29.2.1'
       rebar3-version: '3.28.0'
@@ -19,3 +19,7 @@ jobs:
       enable-elp-lint: true
       enable-elp-eqwalize: true
       elp-eqwalize-scope: 'all'
+      enable-audit: true
+      audit-provenance: true
+      enable-sbom: true
+      enable-sbom-scan: true

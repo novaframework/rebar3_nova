@@ -1,8 +1,28 @@
-%% @doc
-%% Developer tool for nova.
-%% Heavily inspired by rebar3_auto
-%%
 -module(rebar3_nova_serve).
+-moduledoc """
+`rebar3 nova serve`: starts the project in a `rebar3 shell` and reloads
+code as files change, in the manner of rebar3_auto.
+
+It watches `src`, `src/views`, `src/controllers`, `priv` and `c_src` of
+every project application and checkout dependency. A changed `.erl` file
+is recompiled with the project's `erl_opts` and include paths and loaded;
+if it is the router of a running application, that application's routes
+are recompiled too. A changed `.dtl` file is recompiled with ErlyDTL.
+Watching needs the fs backend's executable (inotifywait on Linux and the
+BSDs); without it the shell still starts, with a warning, and code
+reloading is off.
+
+Options, passed on to `rebar3 shell`:
+
+- `--config`: the sys.config to use. Defaults to `{shell, [{config, File}]}`
+  in rebar.config, then the relx sys.config.
+- `--name`, `--sname`: give the node a long or short name.
+- `--setcookie`: the cookie, if the node is distributed.
+- `--script`: an escript to run before the project applications start.
+  Defaults to `{shell, [{script_file, File}]}`.
+- `--apps`: comma-separated applications to boot. Defaults to
+  `{shell, [{apps, Apps}]}`, then the relx applications.
+""".
 -behaviour(provider).
 
 -export([
@@ -12,8 +32,9 @@
 ]).
 
 -export([
-    auto/0,
+    auto/1,
     flush/0,
+    compile_file/3,
     watch_dirs/1,
     fs_backend/1,
     watcher_problem/2,
@@ -26,6 +47,7 @@
 %% ===================================================================
 %% Public API
 %% ===================================================================
+-doc "Register the `rebar3 nova serve` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -59,26 +81,34 @@ init(State) ->
                 "to rebar.config {shell, [{apps, Apps}]} or "
                 "relx apps if not specified."}
         ]},
-        {short_desc, "Automatically run compile task on change of source file and reload modules."},
-        {desc, ""},
+        {short_desc, "Run the project in a shell, reloading code as files change"},
+        {desc,
+            "Starts the project in rebar3 shell and recompiles and reloads .erl and .dtl "
+            "files as they change"},
         {namespace, nova}
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
 
+-doc "Run `rebar3 nova serve`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
     spawn(fun() ->
         listen_on_project_apps(State),
-        ?MODULE:auto()
+        ?MODULE:auto(State)
     end),
     State1 = remove_from_plugin_paths(State),
     rebar_prv_shell:do(State1).
 
-auto() ->
+%% State goes along so a recompiled file gets the project's own erl_opts
+%% and include paths (`-include("x.hrl")` from the app's include/ and
+%% src/), as rebar3 compiled it the first time.
+-doc false.
+auto(State) ->
     receive
         {_Pid, {fs, file_event}, {ChangedFile, _Events}} ->
             Ext = filename:extension(rebar3_nova_utils:to_binary(ChangedFile)),
@@ -88,11 +118,12 @@ auto() ->
                 true ->
                     timer:sleep(200),
                     flush(),
-                    compile_file(Ext, ChangedFile)
+                    compile_file(Ext, ChangedFile, State)
             end
     end,
-    ?MODULE:auto().
+    ?MODULE:auto(State).
 
+-doc false.
 flush() ->
     receive
         _ ->
@@ -152,6 +183,8 @@ watcher_problem({unix, _}, false) ->
 watcher_problem(_OsType, false) ->
     "rebar3 nova serve could not find the fs file watcher executable.".
 
+-doc "The directories watched under an application directory, whether they exist or not.".
+-spec watch_dirs(file:name_all()) -> [file:filename_all()].
 watch_dirs(AppDir) ->
     SrcDir = filename:join(AppDir, "src"),
     [
@@ -173,6 +206,29 @@ watch({N, Dir}) ->
             rebar_api:warn("Not watching ~ts for changes: ~p", [Dir, Reason])
     end.
 
+%% The include paths of the app the file belongs to (a project app or a
+%% checkout), as rebar3 gives them when it compiles.
+include_opts(Filename, State) ->
+    Abs = filename:split(filename:absname(Filename)),
+    Apps =
+        rebar_state:project_apps(State) ++
+            [
+                App
+             || App <- rebar_state:all_deps(State),
+                rebar_app_info:is_checkout(App)
+            ],
+    Dirs = [rebar_app_info:dir(App) || App <- Apps],
+    case [Dir || Dir <- Dirs, lists:prefix(filename:split(Dir), Abs)] of
+        [AppDir | _] ->
+            [
+                {i, filename:join(AppDir, "include")},
+                {i, filename:join(AppDir, "src")},
+                {i, AppDir}
+            ];
+        [] ->
+            []
+    end.
+
 remove_from_plugin_paths(State) ->
     PluginPaths = rebar_state:code_paths(State, all_plugin_deps),
     PluginsMinusAuto = [
@@ -184,10 +240,20 @@ remove_from_plugin_paths(State) ->
     ],
     rebar_state:code_paths(State, all_plugin_deps, PluginsMinusAuto).
 
-compile_file(<<".erl">>, Filename) ->
-    ErlOpts = [],
+-doc """
+Recompile a changed file by extension. An `.erl` file is compiled with the
+project's `erl_opts` plus the include paths of the application it belongs
+to, loaded, and any running application whose router it is gets its routes
+reloaded; this returns those applications, and `ok` when the file does not
+compile. A `.dtl` file is compiled with ErlyDTL into the module
+`<basename>_dtl`, which ErlyDTL loads; this returns `ok`, or `error` when the
+template does not compile. Compile errors and warnings are logged.
+""".
+-spec compile_file(binary(), file:filename(), rebar_state:t()) -> [atom()] | ok | error.
+compile_file(<<".erl">>, Filename, State) ->
+    ErlOpts = rebar_opts:erl_opts(rebar_state:opts(State)) ++ include_opts(Filename, State),
     case compile:file(Filename, [binary, return_errors, return_warnings | ErlOpts]) of
-        {ok, ModuleName, Binary} ->
+        {ok, ModuleName, Binary, []} ->
             rebar_api:info("Compiled ~p", [ModuleName]),
             load(ModuleName, Filename, Binary);
         {ok, ModuleName, Binary, Warnings} ->
@@ -199,30 +265,29 @@ compile_file(<<".erl">>, Filename) ->
             ]),
             ok
     end;
-compile_file(<<".dtl">>, Filename) ->
+compile_file(<<".dtl">>, Filename, State) ->
     case erlang:module_loaded(erlydtl) of
         true ->
-            %% Continue with the compilation
             Basename = filename:basename(filename:rootname(Filename) ++ "_dtl"),
             Modname = erlang:list_to_atom(Basename),
-            ErlyDTLOpts = [binary],
+            ErlyDTLOpts = [binary, {out_dir, false}, return],
             case erlydtl:compile_file(Filename, Modname, ErlyDTLOpts) of
-                {ok, ModuleName} ->
+                {ok, ModuleName, _Binary, []} ->
                     rebar_api:info("Compiled ~p", [ModuleName]),
-                    code:purge(ModuleName);
-                {ok, ModuleName, Warnings} ->
+                    ok;
+                {ok, ModuleName, _Binary, Warnings} ->
                     rebar_api:warn("Compiled ~p with warnings: ~p", [ModuleName, Warnings]),
-                    code:purge(ModuleName);
+                    ok;
                 {error, Errors, Warnings} ->
                     rebar_api:error(
                         "Could not compile ~p. Exited with errors: ~p~nWarnings: ~p",
                         [Filename, Errors, Warnings]
                     ),
-                    ok
+                    error
             end;
         _ ->
             {module, _} = code:load_file(erlydtl),
-            compile_file(<<".dtl">>, Filename)
+            compile_file(<<".dtl">>, Filename, State)
     end.
 
 load(ModuleName, Filename, Binary) ->

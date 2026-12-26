@@ -1,14 +1,12 @@
-%%%-------------------------------------------------------------------
-%%% @doc
-%%% Reads a compiled Nova dispatch table.
-%%%
-%%% The routing table used to be a `routing_tree' record that every task
-%%% walked for itself. It is now an opaque structure owned by
-%%% `nova_routing_trie', so this module is the single place that talks to its
-%%% introspection API and hands the tasks a flat list of routes.
-%%% @end
-%%%-------------------------------------------------------------------
 -module(rebar3_nova_dispatch).
+-moduledoc """
+Reads a compiled Nova dispatch table.
+
+The routing table used to be a `routing_tree` record that every task
+walked for itself. It is now an opaque structure owned by
+`nova_routing_trie`, so this module is the single place that talks to its
+introspection API and hands the tasks a flat list of routes.
+""".
 
 -export([
     routes/1,
@@ -21,7 +19,13 @@
 
 -include("nova_router.hrl").
 
+-doc "A URL route: its path, its method (`'_'` for any) and the handler record Nova stored.".
 -type route() :: {Path :: binary(), Method :: '_' | binary(), Payload :: term()}.
+-doc """
+What serves a route, as `handler/1` classifies it: a controller function,
+an anonymous fun in a module, a cowboy handler, Nova's static file or error
+page controllers, or `unknown` for a payload this plugin does not recognise.
+""".
 -type handler() ::
     {controller, module(), atom()}
     | {anonymous, module()}
@@ -31,15 +35,13 @@
     | unknown.
 -export_type([route/0, handler/0]).
 
-%%--------------------------------------------------------------------
-%% @doc
-%% Every URL route in a compiled dispatch table.
-%%
-%% Status-code routes (Nova's error pages, which are keyed by integer rather
-%% than by path) are left out, since none of the tasks that call this report
-%% on them.
-%% @end
-%%--------------------------------------------------------------------
+-doc """
+Every URL route in a compiled dispatch table, for any host.
+
+Status-code routes (Nova's error pages, which are keyed by integer rather
+than by path) are left out, since none of the tasks that call this report
+on them.
+""".
 -spec routes(Dispatch :: nova_routing_trie:trie()) -> [route()].
 routes(Dispatch) ->
     [
@@ -49,13 +51,11 @@ routes(Dispatch) ->
         Method =:= '_' orelse is_binary(Method)
     ].
 
-%%--------------------------------------------------------------------
-%% @doc
-%% What serves a route. Nova 0.18 stores every handler as a callback fun,
-%% static files and error pages included, so the module has to be read
-%% from the fun rather than from the record's `module' field.
-%% @end
-%%--------------------------------------------------------------------
+-doc """
+What serves a route. Nova 0.18 stores every handler as a callback fun,
+static files and error pages included, so the module has to be read
+from the fun rather than from the record's `module` field.
+""".
 -spec handler(Payload :: term()) -> handler().
 handler(#nova_handler_value{callback = Callback}) when is_function(Callback) ->
     fun_handler(Callback);
@@ -105,13 +105,11 @@ module_handler(nova_file_controller, _Function) -> static;
 module_handler(nova_error_controller, _Function) -> error_page;
 module_handler(Module, Function) -> {controller, Module, Function}.
 
-%%--------------------------------------------------------------------
-%% @doc
-%% Rewrite a Nova path into the OpenAPI style, so `/users/:id' becomes
-%% `/users/{id}'. A trailing `[...]' catch-all has no OpenAPI equivalent and
-%% is dropped.
-%% @end
-%%--------------------------------------------------------------------
+-doc """
+Rewrite a Nova path into the OpenAPI style, so `/users/:id` becomes
+`/users/{id}`. A `[...]` catch-all segment has no OpenAPI equivalent and
+is dropped. A path left with no segments becomes `/`.
+""".
 -spec openapi_path(Path :: binary()) -> binary().
 openapi_path(Path) ->
     Segments = [openapi_segment(S) || S <- binary:split(Path, <<"/">>, [global]), S =/= <<>>],
@@ -124,11 +122,7 @@ openapi_segment(<<":", Name/binary>>) -> <<"{", Name/binary, "}">>;
 openapi_segment(<<"[...]">>) -> skip;
 openapi_segment(Segment) -> Segment.
 
-%%--------------------------------------------------------------------
-%% @doc
-%% The lowercase name of an HTTP method, as the report formats want it.
-%% @end
-%%--------------------------------------------------------------------
+-doc "The lowercase name of an HTTP method, as the report formats want it; `'_'` becomes `any`.".
 -spec method_to_binary(Method :: '_' | binary() | atom()) -> binary().
 method_to_binary('_') -> <<"any">>;
 method_to_binary(Method) when is_binary(Method) -> string:lowercase(Method);

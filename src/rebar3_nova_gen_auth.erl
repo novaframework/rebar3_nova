@@ -1,10 +1,32 @@
 -module(rebar3_nova_gen_auth).
+-moduledoc """
+`rebar3 nova gen_auth`: generates email and password authentication on top
+of Kura: a migration for the `users` and `user_tokens` tables, the two Kura
+schemas, an `<app>_accounts` context, an `<app>_auth` security module, the
+session, registration and user controllers, and a Common Test suite. Files
+that exist are left alone. It then prints the remaining steps, including
+the route groups to add to the router. It takes no options.
+""".
 
 -export([init/1, do/1, format_error/1]).
+
+%% Exported for rebar3_nova_gen_SUITE.
+-export([
+    generate_auth/2,
+    generate_test_suite/2,
+    generate_controllers/3,
+    print_instructions/1,
+    session_write/0,
+    route_hints/1
+]).
+
+-doc "How a generated controller stores the session token: `sign_in` or `set`, see `session_write/0`.".
+-type session_write() :: sign_in | set.
 
 -define(PROVIDER, gen_auth).
 -define(DEPS, [{default, compile}]).
 
+-doc "Register the `rebar3 nova gen_auth` provider with rebar3.".
 -spec init(rebar_state:t()) -> {ok, rebar_state:t()}.
 init(State) ->
     Provider = providers:create([
@@ -20,8 +42,10 @@ init(State) ->
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
+-doc "Run `rebar3 nova gen_auth`.".
 -spec do(rebar_state:t()) -> {ok, rebar_state:t()} | {error, string()}.
 do(State) ->
+    rebar_paths:set_paths([deps, plugins], State),
     AppName = rebar3_nova_utils:get_app_name(State),
     AppDir = rebar3_nova_utils:get_app_dir(State),
     App = atom_to_list(AppName),
@@ -30,13 +54,12 @@ do(State) ->
     generate_user_token_schema(App, AppDir),
     generate_accounts(App, AppDir),
     generate_auth(App, AppDir),
-    generate_session_controller(App, AppDir),
-    generate_registration_controller(App, AppDir),
-    generate_user_controller(App, AppDir),
+    generate_controllers(App, AppDir, session_write()),
     generate_test_suite(App, AppDir),
     print_instructions(App),
     {ok, State}.
 
+-doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
 format_error(Reason) ->
     io_lib:format("~p", [Reason]).
@@ -414,6 +437,13 @@ generate_accounts(App, AppDir) ->
 %% Auth security module
 %%======================================================================
 
+-doc """
+Write `src/<App>_auth.erl`, whose `require_authenticated/1` security
+function looks the session token up through `<App>_accounts` and answers
+401 with a JSON error when there is no valid session. Returns `skipped`
+when the file exists.
+""".
+-spec generate_auth(string(), file:filename_all()) -> ok | skipped.
 generate_auth(App, AppDir) ->
     Mod = App ++ "_auth",
     Accounts = App ++ "_accounts",
@@ -438,16 +468,47 @@ generate_auth(App, AppDir) ->
         "            unauthorized()\n"
         "    end.\n\n"
         "unauthorized() ->\n"
-        "    Body = thoas:encode(#{<<\"error\">> => <<\"unauthorized\">>}),\n"
+        "    Body = json:encode(#{<<\"error\">> => <<\"unauthorized\">>}),\n"
         "    {false, 401, #{<<\"content-type\">> => <<\"application/json\">>}, Body}.\n"
     ],
     rebar3_nova_utils:write_file_if_not_exists(FileName, Content).
 
 %%======================================================================
+%% Controllers
+%%======================================================================
+
+-doc """
+How the generated controllers store the session token of a user who signs
+in: with `nova_session:sign_in/3`, which moves the client to a new session
+id, where the project's Nova has it, and with `nova_session:set/3` on Nova
+0.18 and earlier.
+""".
+-spec session_write() -> session_write().
+session_write() ->
+    _ = code:ensure_loaded(nova_session),
+    case erlang:function_exported(nova_session, sign_in, 3) of
+        true -> sign_in;
+        false -> set
+    end.
+
+-doc "The session, registration and user controllers.".
+-spec generate_controllers(string(), file:filename_all(), session_write()) -> ok.
+generate_controllers(App, AppDir, SessionWrite) ->
+    _ = generate_session_controller(App, AppDir, SessionWrite),
+    _ = generate_registration_controller(App, AppDir, SessionWrite),
+    _ = generate_user_controller(App, AppDir, SessionWrite),
+    ok.
+
+store_token(sign_in) ->
+    "            {ok, _SignedIn} = nova_session:sign_in(Req, <<\"session_token\">>, Token),\n";
+store_token(set) ->
+    "            ok = nova_session:set(Req, <<\"session_token\">>, Token),\n".
+
+%%======================================================================
 %% Session controller
 %%======================================================================
 
-generate_session_controller(App, AppDir) ->
+generate_session_controller(App, AppDir, SessionWrite) ->
     Mod = App ++ "_session_controller",
     Accounts = App ++ "_accounts",
     FileName = filename:join([AppDir, "src", "controllers", Mod ++ ".erl"]),
@@ -464,8 +525,8 @@ generate_session_controller(App, AppDir) ->
         "        {ok, User} ->\n"
         "            {ok, Token} = ",
         Accounts,
-        ":generate_session_token(User),\n"
-        "            ok = nova_session:set(Req, <<\"session_token\">>, Token),\n"
+        ":generate_session_token(User),\n",
+        store_token(SessionWrite),
         "            {json, #{<<\"user\">> => ",
         Accounts,
         ":user_to_json(User)}};\n"
@@ -481,7 +542,7 @@ generate_session_controller(App, AppDir) ->
         "        _ ->\n"
         "            ok\n"
         "    end,\n"
-        "    nova_session:delete(Req, <<\"session_token\">>),\n"
+        "    {ok, _SignedOut} = nova_session:delete(Req),\n"
         "    {status, 204}.\n"
     ],
     rebar3_nova_utils:write_file_if_not_exists(FileName, Content).
@@ -490,7 +551,7 @@ generate_session_controller(App, AppDir) ->
 %% Registration controller
 %%======================================================================
 
-generate_registration_controller(App, AppDir) ->
+generate_registration_controller(App, AppDir, SessionWrite) ->
     Mod = App ++ "_registration_controller",
     Accounts = App ++ "_accounts",
     FileName = filename:join([AppDir, "src", "controllers", Mod ++ ".erl"]),
@@ -507,8 +568,8 @@ generate_registration_controller(App, AppDir) ->
         "        {ok, User} ->\n"
         "            {ok, Token} = ",
         Accounts,
-        ":generate_session_token(User),\n"
-        "            ok = nova_session:set(Req, <<\"session_token\">>, Token),\n"
+        ":generate_session_token(User),\n",
+        store_token(SessionWrite),
         "            {json, 201, #{}, #{<<\"user\">> => ",
         Accounts,
         ":user_to_json(User)}};\n"
@@ -524,7 +585,7 @@ generate_registration_controller(App, AppDir) ->
 %% User controller
 %%======================================================================
 
-generate_user_controller(App, AppDir) ->
+generate_user_controller(App, AppDir, SessionWrite) ->
     Mod = App ++ "_user_controller",
     Accounts = App ++ "_accounts",
     FileName = filename:join([AppDir, "src", "controllers", Mod ++ ".erl"]),
@@ -548,8 +609,8 @@ generate_user_controller(App, AppDir) ->
         "        {ok, UpdatedUser} ->\n"
         "            {ok, Token} = ",
         Accounts,
-        ":generate_session_token(UpdatedUser),\n"
-        "            ok = nova_session:set(Req, <<\"session_token\">>, Token),\n"
+        ":generate_session_token(UpdatedUser),\n",
+        store_token(SessionWrite),
         "            {json, #{<<\"user\">> => ",
         Accounts,
         ":user_to_json(UpdatedUser)}};\n"
@@ -570,8 +631,8 @@ generate_user_controller(App, AppDir) ->
         "        {ok, UpdatedUser} ->\n"
         "            {ok, Token} = ",
         Accounts,
-        ":generate_session_token(UpdatedUser),\n"
-        "            ok = nova_session:set(Req, <<\"session_token\">>, Token),\n"
+        ":generate_session_token(UpdatedUser),\n",
+        store_token(SessionWrite),
         "            {json, #{<<\"user\">> => ",
         Accounts,
         ":user_to_json(UpdatedUser)}};\n"
@@ -589,6 +650,12 @@ generate_user_controller(App, AppDir) ->
 %% Test suite
 %%======================================================================
 
+-doc """
+Write `test/<App>_auth_SUITE.erl`, which exercises registration, login,
+logout, the current user and the password and email updates over HTTP on
+`localhost:8080`. Returns `skipped` when the file exists.
+""".
+-spec generate_test_suite(string(), file:filename_all()) -> ok | skipped.
 generate_test_suite(App, AppDir) ->
     Suite = App ++ "_auth_SUITE",
     FileName = filename:join([AppDir, "test", Suite ++ ".erl"]),
@@ -745,10 +812,9 @@ generate_test_suite(App, AppDir) ->
         "        false -> \"\"\n"
         "    end.\n\n"
         "encode(Map) ->\n"
-        "    binary_to_list(thoas:encode(Map)).\n\n"
+        "    binary_to_list(iolist_to_binary(json:encode(Map))).\n\n"
         "decode(Body) ->\n"
-        "    {ok, Json} = thoas:decode(list_to_binary(Body)),\n"
-        "    Json.\n"
+        "    json:decode(list_to_binary(Body)).\n"
     ],
     rebar3_nova_utils:write_file_if_not_exists(FileName, Content).
 
@@ -756,51 +822,74 @@ generate_test_suite(App, AppDir) ->
 %% Print instructions
 %%======================================================================
 
+-doc """
+Print the steps left after generating: the deps to add, the route groups
+for the router, keeping `src` compiled recursively so `src/schemas` and
+`src/migrations` are built, the migration to run, and the body decoder.
+""".
+-spec print_instructions(string()) -> ok.
 print_instructions(App) ->
-    AuthMod = App ++ "_auth",
-    SessionCtrl = App ++ "_session_controller",
-    RegCtrl = App ++ "_registration_controller",
-    UserCtrl = App ++ "_user_controller",
     rebar_api:info("~n==> Authentication files generated successfully!~n", []),
     rebar_api:info("Next steps:~n", []),
     rebar_api:info("1. Add kura and bcrypt to your deps in rebar.config:~n", []),
     rebar_api:info("   {deps, [..., kura, bcrypt]}.~n~n", []),
-    rebar_api:info("2. Add these routes to your router:~n", []),
-    rebar_api:info("   %% Public routes~n", []),
-    rebar_api:info(
-        "   #{prefix => <<\"/api\">>,~n"
-        "     security => false,~n"
-        "     plugins => [{pre_request, nova_request_plugin,~n"
-        "                  #{decode_json_body => true}}],~n"
-        "     routes => [~n"
-        "       {<<\"/register\">>, fun ~s:create/1, #{methods => [post]}},~n"
-        "       {<<\"/login\">>, fun ~s:create/1, #{methods => [post]}}~n"
-        "     ]}~n",
-        [RegCtrl, SessionCtrl]
+    rebar_api:info("2. Add these route groups to your router:~n", []),
+    lists:foreach(
+        fun(Line) -> rebar_api:info("   ~ts", [Line]) end,
+        string:split(route_hints(App), "\n", all)
     ),
-    rebar_api:info("   %% Protected routes~n", []),
     rebar_api:info(
-        "   #{prefix => <<\"/api\">>,~n"
-        "     security => fun ~s:require_authenticated/1,~n"
-        "     plugins => [{pre_request, nova_request_plugin,~n"
-        "                  #{decode_json_body => true}}],~n"
-        "     routes => [~n"
-        "       {<<\"/logout\">>, fun ~s:delete/1, #{methods => [delete]}},~n"
-        "       {<<\"/me\">>, fun ~s:show/1, #{methods => [get]}},~n"
-        "       {<<\"/me/password\">>, fun ~s:update_password/1, #{methods => [put]}},~n"
-        "       {<<\"/me/email\">>, fun ~s:update_email/1, #{methods => [put]}}~n"
-        "     ]}~n",
-        [AuthMod, SessionCtrl, UserCtrl, UserCtrl, UserCtrl]
-    ),
-    rebar_api:info("3. Add src/schemas and src/migrations to src_dirs in rebar.config:~n", []),
-    rebar_api:info(
-        "   {src_dirs, [\"src\", \"src/controllers\", \"src/schemas\", \"src/migrations\"]}.~n~n",
+        "3. src/schemas and src/migrations are compiled as long as src is compiled~n"
+        "   recursively, as rebar3 does by default and rebar3 nova new projects set.~n"
+        "   If rebar.config turns that off, set:~n",
         []
     ),
+    rebar_api:info("   {src_dirs, [{\"src\", [{recursive, true}]}]}.~n~n", []),
     rebar_api:info("4. Run the migration:~n", []),
     rebar_api:info("   rebar3 kura migrate~n~n", []),
     rebar_api:info(
         "5. Ensure nova_request_plugin with decode_json_body is configured~n"
         "   (either globally in sys.config or per route group as shown above).~n",
         []
+    ).
+
+-doc """
+The public and the protected route group for the generated controllers.
+The protected one says that its security function reads the session and not
+the decoded body, which a Nova that decodes the body behind the security
+function asks a route group to say. Nova 0.18 and earlier do not read the
+key.
+""".
+-spec route_hints(string()) -> string().
+route_hints(App) ->
+    AuthMod = App ++ "_auth",
+    SessionCtrl = App ++ "_session_controller",
+    RegCtrl = App ++ "_registration_controller",
+    UserCtrl = App ++ "_user_controller",
+    lists:flatten(
+        io_lib:format(
+            "%% Public routes\n"
+            "#{prefix => <<\"/api\">>,\n"
+            "  security => false,\n"
+            "  plugins => [{pre_request, nova_request_plugin,\n"
+            "               #{decode_json_body => true}}],\n"
+            "  routes => [\n"
+            "    {<<\"/register\">>, fun ~s:create/1, #{methods => [post]}},\n"
+            "    {<<\"/login\">>, fun ~s:create/1, #{methods => [post]}}\n"
+            "  ]},\n"
+            "%% Protected routes\n"
+            "#{prefix => <<\"/api\">>,\n"
+            "  security => fun ~s:require_authenticated/1,\n"
+            "  %% require_authenticated/1 reads the session, not the decoded body\n"
+            "  security_reads_body => false,\n"
+            "  plugins => [{pre_request, nova_request_plugin,\n"
+            "               #{decode_json_body => true}}],\n"
+            "  routes => [\n"
+            "    {<<\"/logout\">>, fun ~s:delete/1, #{methods => [delete]}},\n"
+            "    {<<\"/me\">>, fun ~s:show/1, #{methods => [get]}},\n"
+            "    {<<\"/me/password\">>, fun ~s:update_password/1, #{methods => [put]}},\n"
+            "    {<<\"/me/email\">>, fun ~s:update_email/1, #{methods => [put]}}\n"
+            "  ]}",
+            [RegCtrl, SessionCtrl, AuthMod, SessionCtrl, UserCtrl, UserCtrl, UserCtrl]
+        )
     ).
