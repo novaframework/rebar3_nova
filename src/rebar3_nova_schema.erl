@@ -8,7 +8,9 @@ spectra writes JSON Schema 2020-12, which is what OpenAPI 3.1 uses. OpenAPI
 
 -export([typed/3, to_30/1, diff/2, name/2]).
 
+-doc "The OpenAPI version a schema is written for.".
 -type version() :: '3.0' | '3.1'.
+-doc "One difference `diff/2` found between a schema file and a type, at a JSON pointer.".
 -type change() ::
     {changed, binary(), json:decode_value(), json:decode_value()}
     | {only_file, binary(), json:decode_value()}
