@@ -25,6 +25,9 @@ Options:
 -export([
     collect_routes/1, collect_routes/2,
     build_spec/4,
+    build_spec/5,
+    typed_schemas/2,
+    merge_schemas/2,
     component_schema/1,
     component_names/1,
     load_schemas/1,
@@ -56,12 +59,20 @@ init(State) ->
             {title, $t, "title", string, "API title (default: app name)"},
             {api_version, $v, "api-version", {string, "0.1.0"}, "API version"},
             {prefix, $p, "prefix", string,
-                "Only document paths under this prefix, e.g. /api (default: every controller route)"}
+                "Only document paths under this prefix, e.g. /api (default: every controller route)"},
+            {openapi, undefined, "openapi", {string, "3.0"},
+                "OpenAPI version: 3.0 (writes 3.0.3) or 3.1 (writes 3.1.0)"},
+            {compare, $c, "compare", string,
+                "Print the differences between a schema file and the schema of a type, "
+                "e.g. --compare schemas/user.json user_api:new_user; writes no spec"},
+            {compare_type, undefined, undefined, string, "module:type for --compare"}
         ]},
-        {short_desc, "Generate OpenAPI 3.0.3 spec from routes"},
+        {short_desc, "Generate OpenAPI 3.0.3 or 3.1.0 spec from routes"},
         {desc,
-            "Generates an OpenAPI 3.0.3 JSON specification from the compiled Nova routes. "
-            "Static files, error pages and inline funs are left out."}
+            "Generates an OpenAPI JSON specification (3.0.3 by default, 3.1.0 with --openapi 3.1) "
+            "from the compiled Nova routes. Request bodies come from json_schema files and from "
+            "json_type types, derived with spectra. Static files, error pages and inline funs are "
+            "left out."}
     ]),
     {ok, rebar_state:add_provider(State, Provider)}.
 
@@ -85,19 +96,141 @@ do(State) ->
         end,
     ApiVersion = proplists:get_value(api_version, Args, "0.1.0"),
     Prefix = proplists:get_value(prefix, Args, ""),
+    Version = version(proplists:get_value(openapi, Args, "3.0")),
+    case proplists:get_value(compare, Args) of
+        undefined ->
+            generate(State, AppName, AppDir, {Output, Title, ApiVersion, Prefix, Version});
+        File ->
+            compare(State, AppDir, File, proplists:get_value(compare_type, Args), Version)
+    end.
 
+generate(State, AppName, AppDir, {Output, Title, ApiVersion, Prefix, Version}) ->
     Dispatch = rebar3_nova_utils:compile_routes(State, AppName),
     ok = rebar3_nova_dispatch:warn_unknown(Dispatch),
     Routes = collect_routes(Dispatch, rebar3_nova_utils:to_binary(Prefix)),
 
-    Schemas = load_schemas(AppDir),
+    Schemas = schemas(load_schemas(AppDir), Routes, Version),
 
-    Spec = build_spec(Title, ApiVersion, Routes, Schemas),
+    Spec = build_spec(Title, ApiVersion, Routes, Schemas, Version),
 
     ok = filelib:ensure_dir(Output),
     ok = file:write_file(Output, [json:format(Spec), $\n]),
     rebar_api:info("OpenAPI spec written to ~s", [Output]),
     {ok, State}.
+
+version("3.0") -> '3.0';
+version("3.1") -> '3.1';
+version(Other) -> rebar_api:abort("--openapi must be 3.0 or 3.1, not ~ts", [Other]).
+
+schemas(Files, Routes, Version) ->
+    Merged =
+        case typed_schemas(Routes, Version) of
+            {ok, Typed} -> merge_schemas(Files, Typed);
+            Error -> Error
+        end,
+    case Merged of
+        {ok, Schemas} ->
+            Schemas;
+        {error, {both_keys, Path}} ->
+            rebar_api:abort("Route ~ts sets both json_schema and json_type; keep one", [Path]);
+        {error, {collision, Name}} ->
+            rebar_api:abort(
+                "Two schemas map to the component name ~ts; rename the file or the type", [Name]
+            );
+        {error, {unusable, Module, Type, Reason}} ->
+            rebar_api:abort("spectra could not derive a schema for json_type {~p, ~p}: ~p", [
+                Module, Type, Reason
+            ])
+    end.
+
+-doc """
+Component schemas for the routes' `json_type => {Module, Type}`, derived with
+spectra, named `Module.Type`. A route with both `json_schema` and
+`json_type`, two types with one name, or a type spectra cannot read is an
+error.
+""".
+-spec typed_schemas([tuple()], rebar3_nova_schema:version()) ->
+    {ok, #{binary() => json:decode_value()}}
+    | {error,
+        {both_keys, term()}
+        | {collision, binary()}
+        | {unusable, module(), term(), term()}}.
+typed_schemas(Routes, Version) ->
+    Types = lists:usort([Type || {_Path, _M, _Mod, _F, #{json_type := Type}} <- Routes]),
+    case [P || {P, _M, _Mod, _F, #{json_type := _, json_schema := _}} <- Routes] of
+        [Path | _] -> {error, {both_keys, Path}};
+        [] -> derive(Types, Version, #{})
+    end.
+
+derive([], _Version, Acc) ->
+    {ok, Acc};
+derive([{Module, Type} | Rest], Version, Acc) when is_atom(Module) ->
+    Name = rebar3_nova_schema:name(Module, Type),
+    try rebar3_nova_schema:typed(Module, Type, Version) of
+        Schema ->
+            case Acc of
+                #{Name := Other} when Other =/= Schema -> {error, {collision, Name}};
+                _ -> derive(Rest, Version, Acc#{Name => Schema})
+            end
+    catch
+        Class:Reason ->
+            {error, {unusable, Module, Type, {Class, Reason}}}
+    end;
+derive([Other | _], _Version, _Acc) ->
+    {error, {unusable, undefined, Other, not_module_and_type}}.
+
+-doc "File and typed component schemas together; a name in both is an error.".
+-spec merge_schemas(#{binary() => term()}, #{binary() => term()}) ->
+    {ok, #{binary() => term()}} | {error, {collision, binary()}}.
+merge_schemas(Files, Typed) ->
+    case [Name || Name <- maps:keys(Typed), maps:is_key(Name, Files)] of
+        [] -> {ok, maps:merge(Files, Typed)};
+        [Name | _] -> {error, {collision, Name}}
+    end.
+
+compare(_State, _AppDir, _File, undefined, _Version) ->
+    rebar_api:abort("--compare needs a type: --compare schemas/x.json module:type", []);
+compare(State, AppDir, File, TypeArg, Version) ->
+    rebar_paths:set_paths([deps, plugins], State),
+    {Module, Type} = parse_type(TypeArg),
+    Path = compare_path(AppDir, File),
+    FileSchema =
+        case load_schema(filename:dirname(Path), filename:basename(Path)) of
+            {ok, S} -> dialect(S, Version);
+            error -> rebar_api:abort("Could not read the schema file ~ts", [Path])
+        end,
+    TypeSchema = dialect(rebar3_nova_schema:typed(Module, Type, '3.1'), Version),
+    rebar_api:info("Comparing ~ts with ~p:~p (OpenAPI ~s)", [Path, Module, Type, Version]),
+    case rebar3_nova_schema:diff(FileSchema, TypeSchema) of
+        [] -> rebar_api:info("The schemas match", []);
+        Changes -> [io:format("  ~ts~n", [change(C)]) || C <- Changes]
+    end,
+    {ok, State}.
+
+dialect(Schema, '3.0') -> rebar3_nova_schema:to_30(component_schema(Schema));
+dialect(Schema, '3.1') -> component_schema(Schema).
+
+parse_type(Arg) ->
+    case string:split(Arg, ":") of
+        [Mod, Type] when Mod =/= "", Type =/= "" -> {list_to_atom(Mod), list_to_atom(Type)};
+        _ -> rebar_api:abort("Expected module:type, got ~ts", [Arg])
+    end.
+
+compare_path(AppDir, File) ->
+    case filelib:is_regular(File) of
+        true -> File;
+        false -> filename:join([AppDir, "priv", File])
+    end.
+
+change({changed, Ptr, File, Type}) ->
+    io_lib:format("~ts: file ~ts, type ~ts", [ptr(Ptr), json:encode(File), json:encode(Type)]);
+change({only_file, Ptr, File}) ->
+    io_lib:format("~ts: only in file: ~ts", [ptr(Ptr), json:encode(File)]);
+change({only_type, Ptr, Type}) ->
+    io_lib:format("~ts: only in type: ~ts", [ptr(Ptr), json:encode(Type)]).
+
+ptr(~"") -> ~"/";
+ptr(Ptr) -> Ptr.
 
 -doc "Format an error reason returned by the provider with `~p`.".
 -spec format_error(any()) -> iolist().
@@ -378,8 +511,20 @@ serves several routes gets the method and path appended to its
 ) ->
     map().
 build_spec(Title, Version, Routes, Schemas) ->
+    build_spec(Title, Version, Routes, Schemas, '3.0').
+
+-doc "As `build_spec/4`, for OpenAPI `OpenApi`: `'3.0'` writes 3.0.3, `'3.1'` writes 3.1.0.".
+-spec build_spec(
+    unicode:chardata(),
+    unicode:chardata(),
+    [{binary(), binary(), module(), atom(), term()}],
+    #{binary() => json:decode_value()},
+    rebar3_nova_schema:version()
+) ->
+    map().
+build_spec(Title, Version, Routes, Schemas, OpenApi) ->
     Spec = #{
-        ~"openapi" => ~"3.0.3",
+        ~"openapi" => openapi_version(OpenApi),
         ~"info" => #{
             ~"title" => unicode:characters_to_binary(Title),
             ~"version" => unicode:characters_to_binary(Version)
@@ -390,6 +535,9 @@ build_spec(Title, Version, Routes, Schemas) ->
         0 -> Spec;
         _ -> Spec#{~"components" => #{~"schemas" => Schemas}}
     end.
+
+openapi_version('3.0') -> ~"3.0.3";
+openapi_version('3.1') -> ~"3.1.0".
 
 build_paths(Routes, Schemas) ->
     BaseIds = [operation_id(Module, Function) || {_, _, Module, Function, _} <- Routes],
@@ -435,6 +583,12 @@ operation({Path, Method, _Module, _Function, Extra}, OpId, Schemas) ->
 %% was not loaded gets no $ref, which would dangle.
 schema_ref(#{json_schema := SchemaPath}, Schemas) when is_list(SchemaPath); is_binary(SchemaPath) ->
     Name = component_name(schema_relative_path(unicode:characters_to_list(SchemaPath))),
+    case maps:is_key(Name, Schemas) of
+        true -> {ok, <<"#/components/schemas/", Name/binary>>};
+        false -> none
+    end;
+schema_ref(#{json_type := {Module, Type}}, Schemas) when is_atom(Module) ->
+    Name = rebar3_nova_schema:name(Module, Type),
     case maps:is_key(Name, Schemas) of
         true -> {ok, <<"#/components/schemas/", Name/binary>>};
         false -> none

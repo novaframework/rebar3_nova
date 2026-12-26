@@ -50,12 +50,12 @@ rebar3 nova new my_app --kura --arizona --docker
 | `rebar3 nova gen_resource --name products` | Generates a controller, a JSON schema and route groups to paste |
 | `rebar3 nova gen_test --name users` | Generates a Common Test suite for a controller's routes |
 | `rebar3 nova gen_auth` | Generates email and password authentication on Kura |
-| `rebar3 nova openapi` | Writes an OpenAPI 3.0.3 spec from the routes and JSON schemas |
+| `rebar3 nova openapi` | Writes an OpenAPI 3.0.3 or 3.1.0 spec from the routes, JSON schemas and `json_type` routes |
 | `rebar3 nova middleware` | Shows the global and per-group plugin chains |
 | `rebar3 nova config` | Shows the Nova settings and their defaults |
 | `rebar3 nova audit` | Reports routes that change data without a security function |
 | `rebar3 nova doctor` | Checks toolchain, configuration, routes, dependencies and build |
-| `rebar3 nova release` | Builds a release, regenerating the OpenAPI spec first |
+| `rebar3 nova release` | Builds a release with `rebar3 as <profile> release` |
 
 `rebar3 new nova_websocket chat` writes a WebSocket controller, `src/controllers/chat_ws_controller.erl`.
 
