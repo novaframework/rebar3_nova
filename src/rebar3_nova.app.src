@@ -6,7 +6,8 @@
         kernel,
         stdlib,
         nova,
-        fs
+        fs,
+        spectra
     ]},
     {env, []},
     {modules, []},
